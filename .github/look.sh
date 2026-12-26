@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Opens Bollino on a virtual screen with some made-up music, uses it with mouse and keyboard and takes pictures.
+# look.sh <program> <folder for the pictures>
+set -uo pipefail
+bin="$1"; out="$2"; mkdir -p "$out"
+export BOLLINO_HOME=/tmp/bollino-home XDG_CURRENT_DESKTOP=XFCE
+W=1280; H=800
+# The window has 20 pixels of shadow around it.
+off=20
+Xvfb :99 -screen 0 1700x1000x24 -nolisten tcp &
+export DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1
+sleep 2
+dbus-launch xfwm4 --compositor=on --vblank=off > "$out/wm.txt" 2>&1 &
+sleep 3
+
+music() {
+  rm -rf /tmp/Musica; mkdir -p /tmp/Musica/Vivaldi /tmp/Musica/Satie
+  local n=0 t
+  ffmpeg -v error -y -f lavfi -i color=0x2F5D50:s=600x600 -frames:v 1 /tmp/cover.png
+  while IFS='|' read -r t s; do
+    n=$((n + 1))
+    ffmpeg -v error -y -f lavfi -i anullsrc=r=8000:cl=mono -i /tmp/cover.png -t "$s" -map 0 -map 1 -c:a flac -c:v copy \
+      -disposition:v attached_pic -metadata title="$t" -metadata artist="Antonio Vivaldi" \
+      -metadata album="Le quattro stagioni" -metadata album_artist="Antonio Vivaldi" -metadata date=1725 \
+      -metadata track="$n/6" -metadata disc=1 -metadata genre=Classica -metadata composer="Antonio Vivaldi" \
+      "/tmp/Musica/Vivaldi/$(printf %02d $n) brano.flac" < /dev/null
+  done <<< $'Primavera: Allegro|211\nPrimavera: Largo|158\nPrimavera: Allegro|247\nEstate: Allegro non molto|329\nEstate: Adagio|134\nEstate: Presto|171'
+  for n in 1 2 3; do
+    ffmpeg -v error -y -f lavfi -i anullsrc=r=8000:cl=mono -t 5 -b:a 8k -metadata title="gymnopédie n. $n" \
+      -metadata artist="Erik Satie" "/tmp/Musica/Satie/gymnopedie_$n.mp3"
+  done
+  ffmpeg -v error -y -f lavfi -i anullsrc=r=8000:cl=mono -t 3 -b:a 8k -map_metadata -1 "/tmp/Musica/Satie/traccia sconosciuta.mp3"
+  chmod a-w /tmp/Musica/Satie/gymnopedie_3.mp3
+  echo no > /tmp/Musica/Satie/rotto.mp3
+}
+
+win=
+pos() { xdotool mousemove $(($1 + off)) $(($2 + off)); }
+shot() { sleep 0.7; import -window root -crop "${W}x${H}+$off+$off" +repage "$out/$1.png"; }
+calm() { pos 800 700; }
+click() { pos "$1" "$2"; sleep 0.3; xdotool click "${3:-1}"; sleep 0.5; }
+key() { xdotool key --delay 80 "$@"; sleep 0.6; }
+typing() { xdotool type --delay 30 "$1"; sleep 0.4; }
+start() {
+  export BOLLINO_APPEARANCE="$1" LANG="$2"; shift 2
+  RUST_LOG=warn "$bin" "$@" >> "$out/log.txt" 2>&1 &
+  sleep 8
+  pgrep -x bollino > /dev/null || { echo "Bollino did not start" >&2; tail -40 "$out/log.txt"; exit 1; }
+  win=$(xdotool search --name '^Bollino$' | tail -1)
+  xdotool windowmove "$win" 0 0; xdotool windowfocus "$win"; sleep 1
+}
+stop() { key ctrl+q; sleep 1; pgrep -x bollino && { echo "still running after Quit" >> "$out/log.txt"; pkill -x bollino; }; sleep 0.5; }
+
+rm -rf "$BOLLINO_HOME"; music
+start light it_IT.UTF-8
+calm; shot 01-empty
+stop
+start light it_IT.UTF-8 /tmp/Musica
+calm; shot 02-list
+click 600 175; xdotool keydown shift; click 600 230; xdotool keyup shift; calm; shot 03-picked
+click 60 19; shot 04-menu; key Escape
+click 180 19; shot 05-menu-view; key Escape
+click 600 203 3; shot 06-context; key Escape
+click 600 175; sleep 1; click 150 152; key ctrl+a; typing "Titolo nuovo"; key Return; sleep 1.5; calm; shot 07-saved
+ffprobe -v error -show_entries format_tags /tmp/Musica/Satie/*.mp3 /tmp/Musica/Vivaldi/01* > "$out/tags.txt" 2>&1
+key ctrl+z; sleep 1.5; calm; shot 08-undone
+key Escape; key alt+1; sleep 0.5; shot 09-rename; typing "/%nope%"; shot 10-rename-error; key Escape
+key alt+2; shot 11-from-name; key Escape
+key alt+3; typing "a"; shot 12-replace; key Escape
+key alt+4; shot 13-case; key Escape
+key alt+5; shot 14-number; key Escape
+key alt+t; sleep 1; shot 15-extended; key Escape
+key ctrl+comma; shot 16-settings; key Escape
+key F1; shot 17-shortcuts; key Escape
+key ctrl+a; sleep 0.5; click 600 230; key ctrl+a; shot 18-all
+key alt+1; sleep 0.5; key Return; sleep 2; calm; shot 19-renamed
+find /tmp/Musica -type f > "$out/files.txt"
+key ctrl+z; sleep 2; shot 20-rename-undone
+find /tmp/Musica -type f >> "$out/files.txt"
+click 600 230; key ctrl+m; sleep 9; shot 21-online
+key Escape; stop
+start dark en_US.UTF-8 /tmp/Musica
+click 600 175; xdotool keydown shift; click 600 230; xdotool keyup shift; calm; shot 30-dark
+key alt+1; sleep 0.5; shot 31-dark-rename; key Escape
+key ctrl+m; sleep 9; shot 32-dark-online; key Escape
+key ctrl+plus; key ctrl+plus; calm; shot 33-dark-zoom
+stop
+exit 0

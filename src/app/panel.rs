@@ -1,0 +1,442 @@
+//! The tag panel: the fields of the picked files and their cover. What is typed goes into the files when the selection
+//! changes, with Enter and with Save.
+
+use super::actions::{CoverRemove, CoverSet};
+use super::{App, Job, Status};
+use crate::look::{self, Kind, icon, labelled, pal, press, text, u};
+use bollino::field::{COUNT, Field, Values};
+use bollino::i18n::{files, tr};
+use bollino::tags::{CoverEdit, Edit, cover, picture_size};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, Context, Div, Entity, FontWeight, Image, ImageFormat, ObjectFit, PathPromptOptions, SharedString,
+    Subscription, Window, div, img, px,
+};
+use std::collections::HashSet;
+use std::sync::Arc;
+
+pub struct Panel {
+    inputs: [Entity<InputState>; COUNT],
+    /// What the picked files have in common for each field; `None` where they differ.
+    common: [Option<String>; COUNT],
+    /// Fields that differ and are to be emptied everywhere.
+    cleared: [bool; COUNT],
+    ids: Vec<u64>,
+    cover: Cover,
+    /// Tells the answer for these files from a late one for others.
+    turn: u64,
+    _subscriptions: Vec<Subscription>,
+}
+
+enum Cover {
+    None,
+    Reading,
+    Picture { image: Arc<Image>, about: String },
+}
+
+impl Panel {
+    pub fn new(window: &mut Window, cx: &mut Context<App>) -> Self {
+        let inputs: [Entity<InputState>; COUNT] = std::array::from_fn(|_| cx.new(|cx| InputState::new(window, cx)));
+        let subscriptions = inputs
+            .iter()
+            .enumerate()
+            .map(|(i, input)| {
+                cx.subscribe_in(input, window, move |app, _, e: &InputEvent, window, cx| match e {
+                    InputEvent::PressEnter { .. } => app.commit(window, cx),
+                    InputEvent::Change => {
+                        app.panel.cleared[i] = false;
+                        cx.notify();
+                    }
+                    _ => {}
+                })
+            })
+            .collect();
+        Self {
+            inputs,
+            common: std::array::from_fn(|_| Some(String::new())),
+            cleared: [false; COUNT],
+            ids: Vec::new(),
+            cover: Cover::None,
+            turn: 0,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// The fields whose text is not the one in the files.
+    fn changes(&self, cx: &gpui_kit::App) -> Vec<(Field, String)> {
+        if self.ids.is_empty() {
+            return Vec::new();
+        }
+        Field::ALL
+            .into_iter()
+            .filter_map(|f| {
+                let i = f as usize;
+                let typed = self.inputs[i].read(cx).value().trim().to_string();
+                match &self.common[i] {
+                    _ if self.cleared[i] => Some((f, String::new())),
+                    Some(old) if *old == typed => None,
+                    None if typed.is_empty() => None,
+                    _ => Some((f, typed)),
+                }
+            })
+            .collect()
+    }
+}
+
+/// The value the files share, or `None`.
+fn shared<'a>(mut all: impl Iterator<Item = &'a str>) -> Option<String> {
+    let first = all.next()?;
+    all.all(|v| v == first).then(|| first.to_string())
+}
+
+impl App {
+    /// The selection changed: what was typed is written, then the panel shows the new files.
+    pub(super) fn on_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_values(cx);
+        let rows = self.table.read(cx).selected_rows(cx);
+        let ids: Vec<u64> = {
+            let list = self.list(cx);
+            rows.iter()
+                .filter_map(|r| list.shown.get(*r))
+                .map(|i| list.rows[*i].id)
+                .collect()
+        };
+        let set = ids.iter().copied().collect();
+        self.table.update(cx, |t, cx| {
+            t.delegate_mut().picked = set;
+            cx.notify();
+        });
+        self.load_panel(window, cx);
+    }
+
+    /// Fills the panel from the picked files.
+    pub(super) fn load_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let l = self.lang();
+        let (ids, common, first) = {
+            let list = self.list(cx);
+            let rows = if list.picked.is_empty() {
+                Vec::new()
+            } else {
+                list.targets()
+            };
+            let common: [Option<String>; COUNT] = std::array::from_fn(|i| {
+                if rows.is_empty() {
+                    Some(String::new())
+                } else {
+                    shared(rows.iter().map(|r| r.song.values.get(Field::ALL[i])))
+                }
+            });
+            let ids: Vec<u64> = rows.iter().map(|r| r.id).collect();
+            (ids, common, rows.first().map(|r| r.song.path.clone()))
+        };
+        for (input, value) in self.panel.inputs.iter().zip(&common) {
+            let hint = if value.is_none() { tr(l, "mixed") } else { "" };
+            let value = value.clone().unwrap_or_default();
+            input.update(cx, |s, cx| {
+                s.set_placeholder(hint, window, cx);
+                s.set_value(value, window, cx);
+            });
+        }
+        self.panel.ids = ids;
+        self.panel.common = common;
+        self.panel.cleared = [false; COUNT];
+        self.panel.turn += 1;
+        let turn = self.panel.turn;
+        let Some(path) = first else {
+            self.panel.cover = Cover::None;
+            cx.notify();
+            return;
+        };
+        if matches!(self.panel.cover, Cover::None) {
+            self.panel.cover = Cover::Reading;
+        }
+        let work = cx.background_executor().spawn(async move { cover(&path) });
+        cx.spawn(async move |app, cx| {
+            let found = work.await;
+            app.update(cx, |app, cx| {
+                if app.panel.turn == turn {
+                    app.panel.cover = found.map_or(Cover::None, |(data, mime)| picture(data, &mime));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// After a write: the panel follows the files, unless one is typing.
+    pub(super) fn refresh_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel.changes(cx).is_empty() {
+            self.load_panel(window, cx);
+        }
+    }
+
+    /// Writes what was typed in the panel, and shows it as written.
+    pub(super) fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.commit_values(cx) {
+            self.load_panel(window, cx);
+        }
+    }
+
+    /// The same without touching the panel. Says whether there was something to write.
+    pub(super) fn commit_values(&mut self, cx: &mut Context<Self>) -> bool {
+        let changes = self.panel.changes(cx);
+        if changes.is_empty() {
+            return false;
+        }
+        let set: HashSet<u64> = self.panel.ids.iter().copied().collect();
+        let edits: Vec<Edit> = {
+            let list = self.list(cx);
+            list.rows
+                .iter()
+                .filter(|r| set.contains(&r.id))
+                .map(|r| changes.iter().fold(Edit::new(&r.song.path), |e, (f, v)| e.field(*f, v)))
+                .collect()
+        };
+        // The list shows it at once; if a file refuses, the answer puts back what it holds.
+        self.with_list(cx, |l| {
+            for r in l.rows.iter_mut().filter(|r| set.contains(&r.id)) {
+                set_all(&mut r.song.values, &changes);
+            }
+        });
+        for (f, v) in &changes {
+            self.panel.common[*f as usize] = Some(v.clone());
+            self.panel.cleared[*f as usize] = false;
+        }
+        self.send(Job::Tags(edits));
+        true
+    }
+
+    /// Changes the cover of the picked files.
+    fn edit_cover(&mut self, new: CoverEdit, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit(window, cx);
+        let edits: Vec<Edit> = {
+            let list = self.list(cx);
+            if list.picked.is_empty() {
+                return;
+            }
+            list.targets()
+                .iter()
+                .map(|r| {
+                    let mut e = Edit::new(&r.song.path);
+                    e.cover = Some(new.clone());
+                    e
+                })
+                .collect()
+        };
+        self.send(Job::Tags(edits));
+        cx.notify();
+    }
+
+    pub(super) fn on_cover_remove(&mut self, _: &CoverRemove, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit_cover(CoverEdit::Remove, window, cx);
+    }
+
+    pub(super) fn on_cover_set(&mut self, _: &CoverSet, window: &mut Window, cx: &mut Context<Self>) {
+        if self.choosing || self.list(cx).picked.is_empty() {
+            return;
+        }
+        self.choosing = true;
+        let answer = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |app, cx| {
+            let answer = answer.await;
+            app.update_in(cx, |app, window, cx| {
+                app.choosing = false;
+                if let Ok(Ok(Some(paths))) = answer
+                    && let Some(p) = paths.first()
+                {
+                    match std::fs::read(p) {
+                        Ok(data) if picture_size(&data).is_some() => {
+                            app.edit_cover(CoverEdit::Front(Arc::new(data)), window, cx);
+                        }
+                        _ => {
+                            app.status = Some(Status {
+                                bad: true,
+                                ..Status::plain(tr(app.lang(), "err_bad_picture"))
+                            });
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn tag_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let l = self.lang();
+        let p = pal(cx);
+        let n = self.panel.ids.len();
+        let title = match n {
+            0 => tr(l, "panel_none").to_string(),
+            1 => files(l, 1),
+            n => format!("{} {}", files(l, n), tr(l, "selected")),
+        };
+        let wide = [
+            Field::Title,
+            Field::Artist,
+            Field::Album,
+            Field::AlbumArtist,
+            Field::Genre,
+            Field::Composer,
+            Field::Comment,
+        ];
+        let narrow = [Field::Year, Field::Track, Field::Disc];
+        let wide: Vec<Div> = wide.into_iter().map(|f| self.panel_field(f, cx)).collect();
+        let narrow: Vec<Div> = narrow.into_iter().map(|f| self.panel_field(f, cx)).collect();
+        v_flex()
+            .id("tag-panel")
+            .w(u(292.0))
+            .h_full()
+            .flex_shrink_0()
+            .bg(p.panel)
+            .border_r_1()
+            .border_color(p.line)
+            .child(
+                v_flex()
+                    .size_full()
+                    .px(u(14.0))
+                    .py(u(12.0))
+                    .gap(u(8.0))
+                    .child(text(title, 13.0, p.text).font_weight(FontWeight::SEMIBOLD))
+                    .when(n > 0, |s| {
+                        s.children(wide)
+                            .child(h_flex().gap(u(8.0)).children(narrow))
+                            .child(div().flex_1().min_h(u(4.0)))
+                            .child(self.cover_box(cx))
+                    })
+                    .overflow_y_scrollbar(),
+            )
+    }
+
+    fn panel_field(&self, f: Field, cx: &mut Context<Self>) -> Div {
+        let l = self.lang();
+        let p = pal(cx);
+        let i = f as usize;
+        let input = &self.panel.inputs[i];
+        let mixed = self.panel.common[i].is_none() && !self.panel.cleared[i] && input.read(cx).value().is_empty();
+        let name = f.label(l);
+        // Where the files differ an empty field means "leave them alone": emptying them takes a click of its own.
+        let clear = mixed.then(|| {
+            press(
+                look::control(("clear", i), gpui_kit::Role::Button, tr(l, "clear_field"), true, p)
+                    .size(u(20.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(5.0))
+                    .hover(move |s| s.bg(p.hover))
+                    .child(icon("close", 14.0, p.muted)),
+                true,
+                Some(tr(l, "clear_field").into()),
+                cx.listener(move |app, _, window, cx| {
+                    app.panel.cleared[i] = true;
+                    let hint = tr(app.lang(), "will_clear");
+                    app.panel.inputs[i].update(cx, |s, cx| s.set_placeholder(hint, window, cx));
+                    cx.notify();
+                }),
+            )
+        });
+        let field = look::field(input, name, p).when_some(clear, |s, c| s.suffix(c));
+        labelled(name, field, p).flex_1().min_w_0()
+    }
+
+    fn cover_box(&self, cx: &mut Context<Self>) -> Div {
+        let l = self.lang();
+        let p = pal(cx);
+        let side = 112.0;
+        let frame = div().size(u(side)).flex_shrink_0().rounded(px(7.0)).overflow_hidden();
+        let (view, about, has): (AnyElement, SharedString, bool) = match &self.panel.cover {
+            Cover::Picture { image, about } => (
+                frame
+                    .child(
+                        img(image.clone())
+                            .size_full()
+                            .object_fit(ObjectFit::Cover)
+                            .rounded(px(7.0)),
+                    )
+                    .into_any_element(),
+                about.clone().into(),
+                true,
+            ),
+            other => (
+                frame
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .border_1()
+                    .border_color(p.line)
+                    .bg(p.bg)
+                    .child(icon("cover", 36.0, p.edge))
+                    .into_any_element(),
+                if matches!(other, Cover::Reading) {
+                    "".into()
+                } else {
+                    tr(l, "cover_none").into()
+                },
+                false,
+            ),
+        };
+        let set = if has { "cover_replace" } else { "cover_add" };
+        h_flex().items_start().gap(u(12.0)).child(view).child(
+            v_flex()
+                .items_start()
+                .gap(u(6.0))
+                .child(text(tr(l, "cover"), 12.0, p.muted))
+                .child(text(about, 12.0, p.muted))
+                .child(press(
+                    look::button("cover-set", tr(l, set), Kind::Soft, true, p),
+                    true,
+                    None,
+                    cx.listener(|app, _, window, cx| app.on_cover_set(&CoverSet, window, cx)),
+                ))
+                .when(has, |s| {
+                    s.child(press(
+                        look::button("cover-remove", tr(l, "cover_delete"), Kind::Soft, true, p),
+                        true,
+                        None,
+                        cx.listener(|app, _, window, cx| app.on_cover_remove(&CoverRemove, window, cx)),
+                    ))
+                }),
+        )
+    }
+}
+
+fn set_all(values: &mut Values, changes: &[(Field, String)]) {
+    for (f, v) in changes {
+        values.set(*f, v.clone());
+    }
+}
+
+pub(super) fn image_of(data: Vec<u8>, mime: &str) -> Option<Arc<Image>> {
+    let format = match (mime, data.as_slice()) {
+        ("image/png", _) | (_, [0x89, b'P', ..]) => ImageFormat::Png,
+        ("image/jpeg" | "image/jpg", _) | (_, [0xff, 0xd8, ..]) => ImageFormat::Jpeg,
+        ("image/gif", _) => ImageFormat::Gif,
+        ("image/bmp", _) => ImageFormat::Bmp,
+        ("image/tiff", _) => ImageFormat::Tiff,
+        ("image/webp", _) | (_, [b'R', b'I', b'F', b'F', ..]) => ImageFormat::Webp,
+        _ => return None,
+    };
+    Some(Arc::new(Image::from_bytes(format, data)))
+}
+
+fn picture(data: Vec<u8>, mime: &str) -> Cover {
+    let size = picture_size(&data)
+        .map(|(w, h)| format!("{w} × {h}"))
+        .unwrap_or_default();
+    match image_of(data, mime) {
+        Some(image) => Cover::Picture { image, about: size },
+        None => Cover::None,
+    }
+}

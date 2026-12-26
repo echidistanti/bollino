@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Bollino
+GenericName=Audio Tag Editor
+GenericName[it]=Editor di tag audio
+Comment=Edit the tags of your music
+Comment[it]=Modifica i tag della tua musica
+Exec=bollino %F
+Icon=bollino
+Categories=AudioVideo;Audio;
+Keywords=mp3;flac;id3;metadata;music;
+MimeType=inode/directory;audio/mpeg;audio/flac;audio/mp4;audio/ogg;audio/x-wav;audio/aac;
+StartupWMClass=bollino
+Terminal=false
