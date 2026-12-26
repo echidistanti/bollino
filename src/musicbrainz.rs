@@ -142,7 +142,7 @@ impl Client {
 
 fn query(artist: &str, album: &str) -> String {
     let quoted = |field: &str, v: &str| {
-        let v = v.trim().replace('\\', " ").replace('"', " ");
+        let v = v.trim().replace(['\\', '"'], " ");
         (!v.trim().is_empty()).then(|| format!("{field}:({})", escape(&v)))
     };
     [quoted("artist", artist), quoted("release", album)]
