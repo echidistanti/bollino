@@ -200,15 +200,15 @@ fn numeric(key: &str) -> bool {
 
 fn usual_width(key: &str) -> f32 {
     match key {
-        "_file" => 240.0,
+        "_file" => 216.0,
         "_folder" => 260.0,
-        "title" => 200.0,
-        "track" => 78.0,
-        "discnumber" | "_kind" => 70.0,
-        "year" => 72.0,
-        "_length" => 80.0,
+        "title" => 180.0,
+        "track" => 90.0,
+        "discnumber" | "_kind" => 72.0,
+        "year" => 78.0,
+        "_length" => 86.0,
         "_bitrate" | "_size" => 90.0,
-        _ => 150.0,
+        _ => 132.0,
     }
 }
 

@@ -30,6 +30,7 @@ music() {
       -metadata artist="Erik Satie" "/tmp/Musica/Satie/gymnopedie_$n.mp3"
   done
   ffmpeg -v error -y -f lavfi -i anullsrc=r=8000:cl=mono -t 3 -b:a 8k -map_metadata -1 "/tmp/Musica/Satie/traccia sconosciuta.mp3"
+  # (root reads it as writable, the runner does not)
   chmod a-w /tmp/Musica/Satie/gymnopedie_3.mp3
   echo no > /tmp/Musica/Satie/rotto.mp3
 }
@@ -57,13 +58,14 @@ calm; shot 01-empty
 stop
 start light it_IT.UTF-8 /tmp/Musica
 calm; shot 02-list
-click 600 175; xdotool keydown shift; click 600 230; xdotool keyup shift; calm; shot 03-picked
+click 600 369; xdotool keydown shift; click 600 425; xdotool keyup shift; calm; shot 03-picked
 click 60 19; shot 04-menu; key Escape
 click 180 19; shot 05-menu-view; key Escape
-click 600 203 3; shot 06-context; key Escape
-click 600 175; sleep 1; click 150 152; key ctrl+a; typing "Titolo nuovo"; key Return; sleep 1.5; calm; shot 07-saved
-ffprobe -v error -show_entries format_tags /tmp/Musica/Satie/*.mp3 /tmp/Musica/Vivaldi/01* > "$out/tags.txt" 2>&1
-key ctrl+z; sleep 1.5; calm; shot 08-undone
+click 600 397 3; shot 06-context; key Escape
+click 600 285; sleep 1; click 150 169; key ctrl+a; typing "Titolo nuovo"; key Return; sleep 1.5; calm; shot 07-saved
+ffprobe -v error -show_entries format_tags /tmp/Musica/Vivaldi/01* > "$out/tags.txt" 2>&1
+click 800 700; key ctrl+z; sleep 1.5; calm; shot 08-undone
+ffprobe -v error -show_entries format_tags /tmp/Musica/Vivaldi/01* >> "$out/tags.txt" 2>&1
 key Escape; key alt+1; sleep 0.5; shot 09-rename; typing "/%nope%"; shot 10-rename-error; key Escape
 key alt+2; shot 11-from-name; key Escape
 key alt+3; typing "a"; shot 12-replace; key Escape
@@ -72,17 +74,18 @@ key alt+5; shot 14-number; key Escape
 key alt+t; sleep 1; shot 15-extended; key Escape
 key ctrl+comma; shot 16-settings; key Escape
 key F1; shot 17-shortcuts; key Escape
-key ctrl+a; sleep 0.5; click 600 230; key ctrl+a; shot 18-all
+click 600 230; key ctrl+a; shot 18-all
 key alt+1; sleep 0.5; key Return; sleep 2; calm; shot 19-renamed
 find /tmp/Musica -type f > "$out/files.txt"
 key ctrl+z; sleep 2; shot 20-rename-undone
 find /tmp/Musica -type f >> "$out/files.txt"
-click 600 230; key ctrl+m; sleep 9; shot 21-online
+click 600 285; xdotool keydown shift; click 600 425; xdotool keyup shift; key ctrl+m; sleep 14; shot 21-online
+key Return; sleep 1
 key Escape; stop
 start dark en_US.UTF-8 /tmp/Musica
-click 600 175; xdotool keydown shift; click 600 230; xdotool keyup shift; calm; shot 30-dark
+click 600 369; xdotool keydown shift; click 600 425; xdotool keyup shift; calm; shot 30-dark
 key alt+1; sleep 0.5; shot 31-dark-rename; key Escape
-key ctrl+m; sleep 9; shot 32-dark-online; key Escape
+key ctrl+m; sleep 14; shot 32-dark-online; key Escape
 key ctrl+plus; key ctrl+plus; calm; shot 33-dark-zoom
 stop
 exit 0

@@ -3,6 +3,7 @@
 //! Bollino's. Since red is the accent here, trouble is amber and always comes with a sign and a word.
 
 use gpui_kit::base::A11yDisabledExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, TitleBar, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::*;
@@ -230,15 +231,6 @@ pub fn window_options(app_id: &str, title: &str, start: [f32; 2], min: [f32; 2],
     options
 }
 
-/// The words of the window's buttons, for a screen reader, in the language of the window.
-#[derive(Clone)]
-pub struct TitleLabels {
-    pub minimize: SharedString,
-    pub maximize: SharedString,
-    pub restore: SharedString,
-    pub close: SharedString,
-}
-
 #[derive(Clone, Copy, PartialEq)]
 pub enum Caption {
     Minimize,
@@ -425,6 +417,17 @@ pub fn warning(s: impl Into<SharedString>, size: f32, p: Pal) -> Div {
         .items_center()
         .child(icon("warning", size + 3.0, p.warn))
         .child(text(s, size, p.warn).font_weight(gpui_kit::FontWeight::SEMIBOLD))
+}
+
+/// A button that opens a list to choose from. The caller adds the text and the list.
+pub fn opener(id: impl Into<ElementId>, name: impl Into<SharedString>, p: Pal) -> Button {
+    Button::new(id)
+        .accessibility_label(name)
+        .secondary()
+        .h(u(28.0))
+        .border_1()
+        .border_color(p.edge)
+        .dropdown_caret(true)
 }
 
 /// A line to write in.

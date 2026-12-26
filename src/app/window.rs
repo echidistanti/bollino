@@ -16,6 +16,10 @@ use gpui_kit::{
 
 const SITE: &str = "https://github.com/echidistanti/bollino";
 
+type Go = fn(&mut App, &mut Window, &mut Context<App>);
+/// A button of the toolbar: its icon, its label, whether it is on, the command it stands for and what it does.
+type Tool = (&'static str, &'static str, bool, &'static str, Go);
+
 impl Render for App {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = pal(cx);
@@ -299,8 +303,7 @@ impl App {
         let p = pal(cx);
         let any = !self.list(cx).rows.is_empty();
         let some = !self.list(cx).picked.is_empty();
-        type Go = fn(&mut App, &mut Window, &mut Context<App>);
-        let groups: [&[(&'static str, &'static str, bool, &'static str, Go)]; 3] = [
+        let groups: [&[Tool]; 3] = [
             &[
                 ("open", "tool_open", true, "open_folder", |a, w, cx| {
                     a.choose(true, w, cx)

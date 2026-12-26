@@ -7,7 +7,6 @@ use crate::assets::MARK;
 use crate::look::{self, Kind, Pal, checkbox, icon, labelled, pal, press, segmented, text, u};
 use bollino::i18n::{Lang, tr};
 use bollino::tags::{Edit, SEPARATOR, extended, key_from_name, known_keys};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -38,6 +37,37 @@ struct Line {
     /// `None` where the files differ.
     old: Option<String>,
     input: Entity<InputState>,
+}
+
+/// The name of a key: the one the rest of the window uses, or its own with spaces.
+fn key_label(l: Lang, key: &str) -> String {
+    let known = match key {
+        "TrackTitle" => "title",
+        "TrackArtist" => "artist",
+        "AlbumTitle" => "album",
+        "AlbumArtist" => "albumartist",
+        "RecordingDate" => "year",
+        "TrackNumber" => "track",
+        "TrackTotal" => "k_track_total",
+        "DiscNumber" => "discnumber",
+        "DiscTotal" => "k_disc_total",
+        "Genre" => "genre",
+        "Composer" => "composer",
+        "Comment" => "comment",
+        "Label" => "k_label",
+        "Publisher" => "k_publisher",
+        "Conductor" => "k_conductor",
+        "Lyricist" => "k_lyricist",
+        "Lyrics" | "UnsyncLyrics" => "k_lyrics",
+        "CopyrightMessage" => "k_copyright",
+        "EncoderSettings" => "k_encoder_settings",
+        "EncoderSoftware" => "k_encoder_software",
+        "EncodedBy" => "k_encoded_by",
+        "Isrc" => return "ISRC".into(),
+        "Bpm" | "IntegerBpm" => return "BPM".into(),
+        key => return spaced(key),
+    };
+    tr(l, known).to_string()
 }
 
 /// "AlbumArtistSortOrder" becomes "Album Artist Sort Order".
@@ -357,12 +387,12 @@ impl App {
             h_flex()
                 .gap(u(10.0))
                 .child(
-                    text(spaced(&line.key), 13.0, p.muted)
+                    text(key_label(l, &line.key), 13.0, p.muted)
                         .w(u(200.0))
                         .flex_shrink_0()
                         .truncate(),
                 )
-                .child(look::field(&line.input, spaced(&line.key), p).flex_1())
+                .child(look::field(&line.input, key_label(l, &line.key), p).flex_1())
                 .child(press(
                     look::control(("drop-line", i), gpui_kit::Role::Button, tr(l, "cover_delete"), true, p)
                         .size(u(26.0))
@@ -391,16 +421,12 @@ impl App {
                 ))
         });
         let keys = sheet.keys.clone();
-        let add = Button::new("add-field")
-            .accessibility_label(tr(l, "add_field"))
-            .secondary()
-            .h(u(28.0))
-            .dropdown_caret(true)
+        let add = look::opener("add-field", tr(l, "add_field"), p)
             .child(text(tr(l, "add_field"), 13.0, p.text))
             .dropdown_menu(move |menu, _, _| {
                 keys.iter().fold(menu.max_h(px(320.0)).scrollable(true), |menu, key| {
                     let (app, key) = (app.clone(), key.clone());
-                    menu.item(PopupMenuItem::new(spaced(&key)).on_click(move |_, window, cx| {
+                    menu.item(PopupMenuItem::new(key_label(l, &key)).on_click(move |_, window, cx| {
                         app.update(cx, |app, cx| {
                             let input = cx.new(|cx| InputState::new(window, cx));
                             if let Some(Dialog::Extended(s)) = &mut app.dialog {

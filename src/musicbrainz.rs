@@ -115,7 +115,15 @@ impl Client {
             }
             *last = Some(Instant::now());
         }
-        serde_json::from_slice(&self.get(url)?).map_err(|e| NetError::Other(e.to_string()))
+        let mut answer = self.get(url);
+        // Often busy for a moment: asking again is all it takes.
+        for wait in [2, 4] {
+            if answer == Err(NetError::Busy) {
+                std::thread::sleep(Duration::from_secs(wait));
+                answer = self.get(url);
+            }
+        }
+        serde_json::from_slice(&answer?).map_err(|e| NetError::Other(e.to_string()))
     }
 
     pub fn search(&self, artist: &str, album: &str) -> Result<Vec<Release>, NetError> {

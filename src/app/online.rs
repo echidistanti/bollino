@@ -9,7 +9,6 @@ use bollino::field::Field;
 use bollino::i18n::{files, tr};
 use bollino::musicbrainz::{Album, Clue, NetError, Release, pair};
 use bollino::tags::{CoverEdit, Edit};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -449,12 +448,8 @@ impl App {
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let app = cx.entity().downgrade();
             let labels = labels.clone();
-            let choice = Button::new(("track-of", i))
-                .accessibility_label(format!("{name}: {label}"))
-                .secondary()
+            let choice = look::opener(("track-of", i), format!("{name}: {label}"), p)
                 .w_full()
-                .h(u(28.0))
-                .dropdown_caret(true)
                 .child(
                     text(label, 13.0, if missing { p.muted } else { p.text })
                         .flex_1()

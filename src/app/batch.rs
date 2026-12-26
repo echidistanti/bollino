@@ -10,7 +10,6 @@ use bollino::i18n::{Lang, files, tr};
 use bollino::mask::Mask;
 use bollino::plan::{self, Case, Item, Numbering, Row, Status};
 use bollino::tags::Edit;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{h_flex, v_flex};
@@ -134,6 +133,14 @@ impl App {
             return;
         }
         self.commit(window, cx);
+        for (input, masks) in [
+            (&self.batch.rename, &self.config.rename_masks),
+            (&self.batch.read, &self.config.read_masks),
+        ] {
+            if let Some(last) = masks.first().cloned() {
+                input.update(cx, |i, cx| i.set_value(last, window, cx));
+            }
+        }
         self.show(Dialog::Batch(op), window, cx);
         self.preview(cx);
         let input = match op {
@@ -312,11 +319,7 @@ impl App {
         let app = cx.entity().downgrade();
         let menu = {
             let input = input.clone();
-            Button::new("recent")
-                .accessibility_label(tr(l, "recent"))
-                .secondary()
-                .h(u(28.0))
-                .dropdown_caret(true)
+            look::opener("recent", tr(l, "recent"), p)
                 .child(text(tr(l, "recent"), 13.0, p.text))
                 .dropdown_menu(move |menu, _, _| {
                     recent.iter().fold(menu, |menu, mask| {
@@ -378,12 +381,8 @@ impl App {
         let b = &self.batch;
         let chosen = b.field.map_or(tr(l, "all_fields"), |f| f.label(l));
         let app = cx.entity().downgrade();
-        let field = Button::new("in-field")
-            .accessibility_label(format!("{}: {chosen}", tr(l, "in_field")))
-            .secondary()
-            .h(u(28.0))
+        let field = look::opener("in-field", format!("{}: {chosen}", tr(l, "in_field")), p)
             .w(u(180.0))
-            .dropdown_caret(true)
             .child(text(chosen, 13.0, p.text).flex_1())
             .dropdown_menu({
                 let now = b.field;

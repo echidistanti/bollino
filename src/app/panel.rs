@@ -132,8 +132,12 @@ impl App {
             let ids: Vec<u64> = rows.iter().map(|r| r.id).collect();
             (ids, common, rows.first().map(|r| r.song.path.clone()))
         };
-        for (input, value) in self.panel.inputs.iter().zip(&common) {
-            let hint = if value.is_none() { tr(l, "mixed") } else { "" };
+        for ((f, input), value) in Field::ALL.into_iter().zip(&self.panel.inputs).zip(&common) {
+            let hint = match (value, f) {
+                (Some(_), _) => "",
+                (None, Field::Year | Field::Track | Field::Disc) => tr(l, "mixed_short"),
+                _ => tr(l, "mixed"),
+            };
             let value = value.clone().unwrap_or_default();
             input.update(cx, |s, cx| {
                 s.set_placeholder(hint, window, cx);

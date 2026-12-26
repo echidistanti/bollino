@@ -150,7 +150,9 @@ impl Parser {
 
 /// Takes out of a value what cannot be part of a file name on the systems people move music between.
 fn clean(value: &str) -> String {
+    // "Estate: Presto" reads better as "Estate - Presto".
     value
+        .replace(": ", " - ")
         .chars()
         .filter_map(|c| match c {
             '/' | '\\' | ':' | '|' => Some('-'),
@@ -195,9 +197,14 @@ impl Mask {
         Ok(Mask(nodes))
     }
 
-    /// The new name, folders included and extension left out, or `None` when nothing usable is left of it.
+    /// The new name, folders included and extension left out. `None` when a field outside square brackets is empty, or
+    /// when nothing usable is left.
     pub fn render(&self, values: &Values, path: &Path) -> Option<String> {
-        let (text, _) = render(&self.0, values, path);
+        let (text, missing) = render(&self.0, values, path);
+        // Without its number "$num(%track%,2). %title%" would give ". Title", which is a hidden file.
+        if missing {
+            return None;
+        }
         let parts: Vec<String> = text
             .split('/')
             .map(|p| p.split_whitespace().collect::<Vec<_>>().join(" "))
@@ -372,17 +379,19 @@ mod tests {
 
     #[test]
     fn writes_names() {
-        assert_eq!(name("$num(%track%,2). %title%").unwrap(), "06. Estate- Presto");
+        assert_eq!(name("$num(%track%,2). %title%").unwrap(), "06. Estate - Presto");
         assert_eq!(
             name("%artist%/%album%/%track% - %title%").unwrap(),
-            "Vivaldi/Le quattro stagioni/6 - Estate- Presto"
+            "Vivaldi/Le quattro stagioni/6 - Estate - Presto"
         );
-        assert_eq!(name("%title%[ (%year%)]").unwrap(), "Estate- Presto");
+        assert_eq!(name("%title%[ (%year%)]").unwrap(), "Estate - Presto");
         assert_eq!(
             name("$upper(%artist%) %_filename% %_directory%").unwrap(),
             "VIVALDI old name music"
         );
         assert_eq!(name("%genre%"), None);
+        assert_eq!(name("%genre%. %title%"), None);
+        assert_eq!(name("[%genre%. ]%title%").unwrap(), "Estate - Presto");
         assert_eq!(name("../%title%"), None, "a name cannot climb out of the folder");
         assert_eq!(name("%artist%/%genre%/%title%"), None);
     }

@@ -138,6 +138,7 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ("panel_none", "Nessun file selezionato", "No file selected"),
     ("selected", "selezionati", "selected"),
     ("mixed", "Valori diversi", "Different values"),
+    ("mixed_short", "Diversi", "Mixed"),
     ("will_clear", "Sarà svuotato", "Will be cleared"),
     (
         "clear_field",
@@ -247,6 +248,17 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ("extended_title", "Campi estesi", "Extended tags"),
     ("add_field", "Aggiungi campo", "Add field"),
     ("no_fields", "Questi file non hanno campi", "These files have no fields"),
+    ("k_track_total", "Tracce in tutto", "Total tracks"),
+    ("k_disc_total", "Dischi in tutto", "Total discs"),
+    ("k_label", "Etichetta", "Label"),
+    ("k_publisher", "Editore", "Publisher"),
+    ("k_conductor", "Direttore", "Conductor"),
+    ("k_lyricist", "Paroliere", "Lyricist"),
+    ("k_lyrics", "Testo", "Lyrics"),
+    ("k_copyright", "Copyright", "Copyright"),
+    ("k_encoder_settings", "Impostazioni di codifica", "Encoder settings"),
+    ("k_encoder_software", "Programma di codifica", "Encoder software"),
+    ("k_encoded_by", "Codificato da", "Encoded by"),
     // Online
     (
         "online_title",
