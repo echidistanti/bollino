@@ -137,8 +137,9 @@ const TEXTS: &[(&str, &str, &str)] = &[
     // Panel
     ("panel_none", "Nessun file selezionato", "No file selected"),
     ("selected", "selezionati", "selected"),
+    ("selected_one", "selezionato", "selected"),
     ("mixed", "Valori diversi", "Different values"),
-    ("mixed_short", "Diversi", "Mixed"),
+    ("mixed_short", "Vari", "Mixed"),
     ("will_clear", "Sarà svuotato", "Will be cleared"),
     (
         "clear_field",

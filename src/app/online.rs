@@ -583,9 +583,17 @@ fn note(s: &'static str, p: Pal) -> AnyElement {
 }
 
 fn trouble(s: String, p: Pal) -> AnyElement {
-    div()
+    h_flex()
         .size_full()
+        .items_start()
+        .gap(u(6.0))
         .p(u(20.0))
-        .child(look::warning(s, 13.0, p))
+        .child(look::icon("warning", 16.0, p.warn))
+        .child(
+            text(s, 13.0, p.warn)
+                .flex_1()
+                .min_w_0()
+                .font_weight(FontWeight::SEMIBOLD),
+        )
         .into_any_element()
 }

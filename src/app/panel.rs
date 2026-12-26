@@ -283,7 +283,7 @@ impl App {
         let n = self.panel.ids.len();
         let title = match n {
             0 => tr(l, "panel_none").to_string(),
-            1 => files(l, 1),
+            1 => format!("{} {}", files(l, 1), tr(l, "selected_one")),
             n => format!("{} {}", files(l, n), tr(l, "selected")),
         };
         let wide = [
