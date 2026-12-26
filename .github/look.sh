@@ -53,6 +53,10 @@ start() {
 stop() { key ctrl+q; sleep 1; pgrep -x bollino && { echo "still running after Quit" >> "$out/log.txt"; pkill -x bollino; }; sleep 0.5; }
 
 rm -rf "$BOLLINO_HOME"; music
+ffmpeg -v error -y -f lavfi -i testsrc=s=500x500 -frames:v 1 /tmp/front.png
+python3 "$(dirname "$0")/fake_musicbrainz.py" 8765 /tmp/front.png &
+fake=$!
+export BOLLINO_MUSICBRAINZ=http://127.0.0.1:8765 BOLLINO_COVERS=http://127.0.0.1:8765
 start light it_IT.UTF-8
 calm; shot 01-empty
 stop
@@ -79,13 +83,14 @@ key alt+1; sleep 0.5; key Return; sleep 2; calm; shot 19-renamed
 find /tmp/Musica -type f > "$out/files.txt"
 key ctrl+z; sleep 2; shot 20-rename-undone
 find /tmp/Musica -type f >> "$out/files.txt"
-click 600 285; xdotool keydown shift; click 600 425; xdotool keyup shift; key ctrl+m; sleep 14; shot 21-online
-key Return; sleep 1
+click 600 285; xdotool keydown shift; click 600 425; xdotool keyup shift; key ctrl+m; sleep 4; calm; shot 21-online
+click 1115 703; sleep 2; calm; shot 22-online-written
 key Escape; stop
 start dark en_US.UTF-8 /tmp/Musica
 click 600 369; xdotool keydown shift; click 600 425; xdotool keyup shift; calm; shot 30-dark
 key alt+1; sleep 0.5; shot 31-dark-rename; key Escape
-key ctrl+m; sleep 14; shot 32-dark-online; key Escape
+key ctrl+m; sleep 4; shot 32-dark-online; key Escape
 key ctrl+plus; key ctrl+plus; calm; shot 33-dark-zoom
 stop
+kill "$fake"
 exit 0

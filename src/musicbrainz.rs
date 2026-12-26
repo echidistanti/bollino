@@ -7,8 +7,8 @@ use serde_json::Value;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-const API: &str = "https://musicbrainz.org/ws/2";
-const COVERS: &str = "https://coverartarchive.org/release";
+const MUSICBRAINZ: &str = "https://musicbrainz.org";
+const COVERS: &str = "https://coverartarchive.org";
 /// MusicBrainz wants to know who asks and where to complain.
 const AGENT: &str = concat!(
     "Bollino/",
@@ -74,6 +74,13 @@ pub struct Client {
     agent: ureq::Agent,
     /// When the last question left: MusicBrainz takes one per second.
     last: Mutex<Option<Instant>>,
+    api: String,
+    covers: String,
+}
+
+/// A mirror of the service, or the one the tests put up, can stand in for the usual server.
+fn server(variable: &str, usual: &str) -> String {
+    std::env::var(variable).unwrap_or_else(|_| usual.to_string())
 }
 
 impl Default for Client {
@@ -86,6 +93,8 @@ impl Default for Client {
         Self {
             agent,
             last: Mutex::new(None),
+            api: format!("{}/ws/2", server("BOLLINO_MUSICBRAINZ", MUSICBRAINZ)),
+            covers: format!("{}/release", server("BOLLINO_COVERS", COVERS)),
         }
     }
 }
@@ -127,24 +136,26 @@ impl Client {
     }
 
     pub fn search(&self, artist: &str, album: &str) -> Result<Vec<Release>, NetError> {
-        let url = format!(
-            "{API}/release/?fmt=json&limit=25&query={}",
-            encode(&query(artist, album))
-        );
+        let search = encode(&query(artist, album));
+        let url = format!("{}/release/?fmt=json&limit=25&query={search}", self.api);
         Ok(releases(&self.ask(&url)?))
     }
 
     pub fn album(&self, id: &str) -> Result<Album, NetError> {
-        let url = format!("{API}/release/{id}?fmt=json&inc=recordings+artist-credits+release-groups+genres");
+        let url = format!(
+            "{}/release/{id}?fmt=json&inc=recordings+artist-credits+release-groups+genres",
+            self.api
+        );
         Ok(album(&self.ask(&url)?))
     }
 
     /// The front cover, 1200 pixels wide when there is one that big.
     pub fn cover(&self, id: &str) -> Result<Vec<u8>, NetError> {
-        self.get(&format!("{COVERS}/{id}/front-1200")).or_else(|e| match e {
-            NetError::NotFound => self.get(&format!("{COVERS}/{id}/front")),
-            e => Err(e),
-        })
+        self.get(&format!("{}/{id}/front-1200", self.covers))
+            .or_else(|e| match e {
+                NetError::NotFound => self.get(&format!("{}/{id}/front", self.covers)),
+                e => Err(e),
+            })
     }
 }
 

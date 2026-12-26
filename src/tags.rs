@@ -431,7 +431,8 @@ fn rewrite(
             wrote.map_err(|e| Error::Other(chain(&e)))?;
         }
         check(&file, &tmp, &touched)?;
-        fs::File::open(&tmp)?.sync_data()?;
+        // Windows only does this for a file opened to write.
+        fs::OpenOptions::new().write(true).open(&tmp)?.sync_data()?;
         fs::rename(&tmp, &real)?;
         Ok(true)
     })();
