@@ -42,9 +42,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev \
-            libgl1-mesa-dri libegl1 mesa-vulkan-drivers xvfb xfwm4 dbus-x11 xdotool imagemagick ffmpeg fonts-inter
+            libgl1-mesa-dri libegl1 mesa-vulkan-drivers xvfb xfwm4 dbus-x11 xdotool imagemagick ffmpeg fonts-inter \
+            sway grim wayvnc python3-gi gir1.2-gtk-3.0 dbus pipx
       - run: cargo build --locked
       - run: bash .github/look.sh "$PWD/target/debug/bollino" "$PWD/shots"
+      - name: Files dropped on it in a Wayland session
+        if: always()
+        run: |
+          pipx install vncdotool
+          BOLLINO_HOME=/tmp/wayland-home .github/wayland/wayland-drop.sh "$PWD/target/debug/bollino" bollino 700 450
       - uses: actions/upload-artifact@v4
         if: always()
         with:

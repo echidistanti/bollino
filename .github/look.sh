@@ -75,7 +75,7 @@ key alt+2; shot 11-from-name; key Escape
 key alt+3; typing "a"; shot 12-replace; key Escape
 key alt+4; shot 13-case; key Escape
 key alt+5; shot 14-number; key Escape
-key alt+t; sleep 1; shot 15-extended; key Escape
+click 600 285; key alt+t; sleep 1; shot 15-extended; key Escape
 key ctrl+comma; shot 16-settings; key Escape
 key F1; shot 17-shortcuts; key Escape
 click 600 230; key ctrl+a; shot 18-all
@@ -92,5 +92,19 @@ key alt+1; sleep 0.5; shot 31-dark-rename; key Escape
 key ctrl+m; sleep 4; shot 32-dark-online; key Escape
 key ctrl+plus; key ctrl+plus; calm; shot 33-dark-zoom
 stop
+
+# A big library: how long before it is all there, and how much memory it takes.
+rm -rf /tmp/Grande; mkdir -p /tmp/Grande
+for d in $(seq 1 200); do
+  mkdir "/tmp/Grande/Album $d"
+  for n in $(seq 1 100); do cp /tmp/Musica/Satie/gymnopedie_1.mp3 "/tmp/Grande/Album $d/$n.mp3"; done
+done
+BOLLINO_APPEARANCE=light "$bin" /tmp/Grande >> "$out/log.txt" 2>&1 &
+for s in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 1; import -window root "$out/big-$s.png"; done
+win=$(xdotool search --name '^Bollino$' | tail -1); xdotool windowmove "$win" 0 0; xdotool windowfocus "$win"; sleep 1
+click 600 285; key ctrl+a; sleep 1; shot 40-big-all
+grep -E 'VmRSS|VmHWM' "/proc/$(pgrep -x bollino)/status" > "$out/memory.txt"
+key ctrl+f; typing "album 17 "; sleep 1; shot 41-big-filter
+key ctrl+q; sleep 2; pkill -x bollino
 kill "$fake"
 exit 0

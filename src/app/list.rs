@@ -158,6 +158,8 @@ impl List {
             "_bitrate" if song.bitrate == 0 => String::new(),
             "_bitrate" => format!("{} kbps", song.bitrate),
             "_size" => megabytes(self.lang, song.size),
+            // Of a full date the year is enough here; the panel shows it whole.
+            "year" => song.values.get(Field::Year).chars().take(4).collect(),
             key => Field::from_key(key).map_or(String::new(), |f| song.values.get(f).to_string()),
         }
     }
