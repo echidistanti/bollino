@@ -6,7 +6,20 @@ An audio tag editor for Linux, in the spirit of [Mp3tag](https://www.mp3tag.de/e
 
 *Bollino* is Italian for sticker: the one in the middle of a record.
 
-> Under construction: there is no release yet.
+![The main window: fields and cover on the left, the files on the right](docs/window.png)
+
+## Install
+
+Download the AppImage from the [latest release](https://github.com/echidistanti/bollino/releases/latest), make it executable and open it:
+
+```sh
+chmod +x Bollino-*-x86_64.AppImage
+./Bollino-*-x86_64.AppImage
+```
+
+It needs a 64-bit Linux of 2022 or later (glibc 2.35) and a graphics driver with Vulkan. [Gear Lever](https://github.com/mijorus/gearlever) can add it to the menu and keep it up to date.
+
+The window speaks English and Italian, and follows the light or dark look of the system.
 
 ## What it does
 
@@ -17,6 +30,8 @@ An audio tag editor for Linux, in the spirit of [Mp3tag](https://www.mp3tag.de/e
 - Undoes everything, names included, even after a restart: the last 100 steps.
 
 MP3, FLAC, MP4/M4A, AAC, Ogg Vorbis, Opus, Speex, WAV, AIFF, WavPack, Monkey's Audio, Musepack, DSF and DFF, through [Lofty](https://github.com/Serial-ATA/lofty-rs).
+
+![Renaming files from their tags, with the names before and after](docs/rename.png)
 
 ## How it treats your files
 
