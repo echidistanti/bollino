@@ -17,7 +17,7 @@ chmod +x Bollino-*-x86_64.AppImage
 ./Bollino-*-x86_64.AppImage
 ```
 
-It needs a 64-bit Linux of 2022 or later (glibc 2.35) and a graphics driver with Vulkan or OpenGL. [Gear Lever](https://github.com/mijorus/gearlever) can add it to the menu and keep it up to date.
+It needs a 64-bit Linux as recent as Ubuntu 24.04 and a graphics driver with Vulkan or OpenGL. On Ubuntu 22.04 it starts, but in our tests its window stayed empty. [Gear Lever](https://github.com/mijorus/gearlever) can add it to the menu and keep it up to date.
 
 The window speaks English and Italian, and follows the light or dark look of the system.
 
