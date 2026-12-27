@@ -480,7 +480,7 @@ impl App {
             .items_start()
             .gap(u(10.0))
             .p(u(20.0))
-            .child(Spinner::new().with_size(u(18.0)).color(p.accent))
+            .child(Spinner::new().with_size(px(18.0 * self.zoom)).color(p.accent))
             .child(
                 text(
                     tr(l, "net_waiting").replace("{}", self.finder.source.name()),
