@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 const MUSICBRAINZ: &str = "https://musicbrainz.org";
 const COVERS: &str = "https://coverartarchive.org";
 const DEEZER: &str = "https://api.deezer.com";
-/// How long to wait before asking a busy service again, in seconds: half a minute in all.
-const PATIENCE: [u64; 5] = [2, 4, 6, 8, 10];
+/// How long a busy service is asked again, and the seconds between one time and the next.
+pub const PATIENCE: Duration = Duration::from_secs(30);
+const PAUSES: [u64; 5] = [2, 4, 6, 8, 10];
 /// MusicBrainz wants to know who asks and where to complain.
 const AGENT: &str = concat!(
     "Bollino/",
@@ -220,7 +221,7 @@ impl Client {
 
 /// Asks again while the service is busy, until it answers, the patience is over or nobody waits for the answer.
 fn patiently<T>(wait: Wait, ask: impl Fn() -> Result<T, NetError>) -> Result<T, NetError> {
-    for seconds in PATIENCE {
+    for seconds in PAUSES {
         match ask() {
             Err(NetError::Busy) if wait(Duration::from_secs(seconds)) => {}
             answer => return answer,
@@ -485,7 +486,7 @@ mod tests {
         assert_eq!(patiently(&wait, busy_until(4)), Ok(4));
         waited.set(0);
         assert_eq!(patiently(&wait, busy_until(100)), Err(NetError::Busy));
-        assert_eq!((asked.get(), waited.get()), (6, 30));
+        assert_eq!((asked.get(), waited.get()), (6, PATIENCE.as_secs()));
         // Nobody waits any more: it stops at once.
         assert_eq!(patiently(&|_| false, busy_until(100)), Err(NetError::Busy));
         assert_eq!(asked.get(), 1);

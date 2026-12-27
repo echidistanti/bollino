@@ -320,8 +320,8 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ),
     (
         "net_waiting",
-        "{} è occupato: riprovo da solo per mezzo minuto…",
-        "{} is busy: trying again for half a minute…",
+        "{} è occupato: riprovo per 30 secondi",
+        "{} is busy: trying again for 30 seconds",
     ),
     ("net_not_found", "Non trovato", "Not found"),
     ("net_other", "Errore di rete", "Network error"),

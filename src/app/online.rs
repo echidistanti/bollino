@@ -7,16 +7,18 @@ use super::{App, Job, Msg};
 use crate::look::{self, Kind, Pal, checkbox, labelled, pal, press, text, u};
 use bollino::field::{Field, Values};
 use bollino::i18n::{files, tr};
-use bollino::musicbrainz::{Album, Clue, NetError, Release, Source, Track, pair};
+use bollino::musicbrainz::{Album, Clue, NetError, PATIENCE, Release, Source, Track, pair};
 use bollino::tags::{CoverEdit, Edit};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, Div, Entity, FontWeight, ObjectFit, RenderImage, Role, SharedString, Window, div, img, px,
 };
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -99,8 +101,8 @@ pub struct Finder {
     want_cover: bool,
     /// Late answers to questions already left behind are thrown away.
     generation: Arc<AtomicU64>,
-    /// The service is busy, and is about to be asked again.
-    waiting: bool,
+    /// Since when the service has been busy, while it is asked again.
+    waiting: Option<Instant>,
     source: Source,
 }
 
@@ -109,13 +111,22 @@ struct Question {
     generation: u64,
     now: Arc<AtomicU64>,
     msg: async_channel::Sender<Msg>,
+    /// When to stop asking a busy service: it counts from the first time it was.
+    end: Cell<Option<Instant>>,
 }
 
 impl Question {
-    /// Tells the window that the service is busy and lets the time pass. `false` when nobody waits for the answer.
+    /// Tells the window that the service is busy and lets the time pass. `false` when nobody waits for the answer any more,
+    /// or it has been too long.
     fn wait(&self, time: Duration) -> bool {
         let _ = self.msg.send_blocking(Msg::Waiting(self.generation));
-        let until = Instant::now() + time;
+        let now = Instant::now();
+        let end = self.end.get().unwrap_or(now + PATIENCE);
+        self.end.set(Some(end));
+        if now >= end {
+            return false;
+        }
+        let until = end.min(now + time);
         while self.now.load(Ordering::Relaxed) == self.generation {
             if Instant::now() >= until {
                 return true;
@@ -129,7 +140,7 @@ impl Question {
 impl Finder {
     /// Leaves behind what was asked before, and gives the number of what comes next.
     pub(super) fn turn(&mut self) -> u64 {
-        self.waiting = false;
+        self.waiting = None;
         self.generation.fetch_add(1, Ordering::Relaxed) + 1
     }
 
@@ -151,7 +162,7 @@ impl Finder {
             want: [true; GIVEN.len()],
             want_cover: true,
             generation: Arc::default(),
-            waiting: false,
+            waiting: None,
             source: Source::default(),
         }
     }
@@ -236,6 +247,7 @@ impl App {
                 generation,
                 now,
                 msg: msg.clone(),
+                end: Cell::default(),
             };
             let found = client.search(source, &artist, &album, &|time| question.wait(time));
             let _ = msg.send_blocking(Msg::Releases { generation, found });
@@ -243,10 +255,25 @@ impl App {
         cx.notify();
     }
 
-    pub(super) fn on_waiting(&mut self, generation: u64) {
-        if self.finder.is_now(generation) {
-            self.finder.waiting = true;
+    pub(super) fn on_waiting(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if !self.finder.is_now(generation) || self.finder.waiting.is_some() {
+            return;
         }
+        self.finder.waiting = Some(Instant::now());
+        // The seconds go by on the window until there is an answer.
+        cx.spawn(async move |app, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(250)).await;
+                let still = app.update(cx, |app, cx| {
+                    cx.notify();
+                    app.finder.is_now(generation) && app.finder.waiting.is_some()
+                });
+                if !still.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     pub(super) fn on_releases(
@@ -259,6 +286,7 @@ impl App {
         if !self.finder.is_now(generation) {
             return;
         }
+        self.finder.waiting = None;
         match found {
             Ok(mut all) => {
                 // Among releases that fit as well, the ones with as many tracks as there are files come first.
@@ -295,6 +323,7 @@ impl App {
                     generation,
                     now,
                     msg: msg.clone(),
+                    end: Cell::default(),
                 };
                 let album = client.album(source, &id, &|time| question.wait(time));
                 let _ = msg.send_blocking(Msg::Album { generation, album });
@@ -315,6 +344,7 @@ impl App {
         if !f.is_now(generation) {
             return;
         }
+        f.waiting = None;
         match album {
             Ok(a) => {
                 f.pairs = pairs_of(&f.known, &a.tracks);
@@ -438,14 +468,34 @@ impl App {
         self.veil(panel, cx)
     }
 
-    /// What to say while the answer is on its way.
-    fn asking(&self) -> String {
-        let key = if self.finder.waiting {
-            "net_waiting"
-        } else {
-            "searching"
+    /// What to show while the answer is on its way.
+    fn asking(&self, p: Pal) -> AnyElement {
+        let l = self.lang();
+        let Some(since) = self.finder.waiting else {
+            return note(tr(l, "searching"), p);
         };
-        tr(self.lang(), key).replace("{}", self.finder.source.name())
+        let left = PATIENCE.saturating_sub(since.elapsed()).as_secs_f32().ceil();
+        h_flex()
+            .size_full()
+            .items_start()
+            .gap(u(10.0))
+            .p(u(20.0))
+            .child(Spinner::new().with_size(u(18.0)).color(p.accent))
+            .child(
+                text(
+                    tr(l, "net_waiting").replace("{}", self.finder.source.name()),
+                    13.0,
+                    p.muted,
+                )
+                .flex_1()
+                .min_w_0(),
+            )
+            .child(
+                text(format!("{left} s"), 13.0, p.text)
+                    .flex_shrink_0()
+                    .whitespace_nowrap(),
+            )
+            .into_any_element()
     }
 
     fn releases(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -453,7 +503,7 @@ impl App {
         let p = pal(cx);
         let all = match &self.finder.results {
             Results::Idle => return note(tr(l, "online_hint"), p),
-            Results::Asking => return note(self.asking(), p),
+            Results::Asking => return self.asking(p),
             Results::Failed(e) => return trouble(e.text(l, self.finder.source), p),
             Results::Some(all) if all.is_empty() => return note(tr(l, "no_results"), p),
             Results::Some(all) => all,
@@ -512,7 +562,7 @@ impl App {
                 let quiet = matches!(f.results, Results::Some(ref r) if !r.is_empty());
                 return note(if quiet { tr(l, "pick_release") } else { "" }, p);
             }
-            Chosen::Asking => return note(self.asking(), p),
+            Chosen::Asking => return self.asking(p),
             Chosen::Failed(e) => return trouble(e.text(l, self.finder.source), p),
             Chosen::Some(a) => a,
         };

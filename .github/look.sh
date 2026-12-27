@@ -107,7 +107,7 @@ click 600 438; xdotool keydown shift; click 600 506; xdotool keyup shift; calm; 
 key alt+1; sleep 0.5; shot 31-dark-rename; key Escape
 key ctrl+m; sleep 4; shot 32-dark-online; key Escape
 # A busy service is asked again: 2 seconds, then 4.
-key ctrl+m; sleep 4; key ctrl+a; typing "occupato"; key Return; sleep 0.8; shot 36-busy; sleep 8; shot 37-busy-over; key Escape
+key ctrl+m; sleep 4; key ctrl+a; typing "occupato"; key Return; sleep 0.8; shot 36-busy; sleep 2; shot 36-busy-later; sleep 6; shot 37-busy-over; key Escape
 key ctrl+plus; key ctrl+plus; calm; shot 33-dark-zoom
 key ctrl+plus; key ctrl+plus; key ctrl+plus; calm; shot 34-dark-more
 for _ in 1 2 3 4 5; do key ctrl+plus; done; calm; shot 35-dark-double
