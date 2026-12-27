@@ -223,9 +223,9 @@ pub fn menus(s: &MenuState) -> Vec<Menu> {
         sep(),
         MenuItem::os_submenu("Services", gpui_kit::SystemMenuType::Services),
         sep(),
-        MenuItem::action("Hide Bollino", Hide),
-        MenuItem::action("Hide Others", HideOthers),
-        MenuItem::action("Show All", ShowAll),
+        MenuItem::action(tr(l, "hide_app"), Hide),
+        MenuItem::action(tr(l, "hide_others"), HideOthers),
+        MenuItem::action(tr(l, "show_all"), ShowAll),
         sep(),
         MenuItem::action(tr(l, "quit"), Quit),
     ]));

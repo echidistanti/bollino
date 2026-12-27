@@ -12,6 +12,10 @@ pub enum Lang {
 impl Lang {
     /// The language of the system: Italian where it speaks Italian, English everywhere else.
     pub fn system() -> Lang {
+        // Windows and macOS do not tell a program its language through the environment.
+        #[cfg(not(target_os = "linux"))]
+        let said = sys_locale::get_locale().unwrap_or_default();
+        #[cfg(target_os = "linux")]
         let said = ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"]
             .into_iter()
             .filter_map(|v| std::env::var(v).ok())
@@ -79,6 +83,9 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ("clear_list", "Svuota l'elenco", "Clear List"),
     ("settings", "Impostazioni…", "Settings…"),
     ("quit", "Esci", "Quit"),
+    ("hide_app", "Nascondi Bollino", "Hide Bollino"),
+    ("hide_others", "Nascondi altre", "Hide Others"),
+    ("show_all", "Mostra tutte", "Show All"),
     ("undo", "Annulla", "Undo"),
     ("redo", "Ripeti", "Redo"),
     ("undo_tags", "Annulla modifica dei tag", "Undo Tag Change"),

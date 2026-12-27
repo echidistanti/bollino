@@ -519,6 +519,12 @@ impl App {
     fn empty(&self, cx: &mut Context<Self>) -> AnyElement {
         let l = self.lang();
         let p = pal(cx);
+        let hint = tr(l, "empty_body").to_string();
+        let hint = if cfg!(target_os = "macos") {
+            hint.replace("Ctrl+", "⌘")
+        } else {
+            hint
+        };
         v_flex()
             .size_full()
             .bg(p.list)
@@ -527,7 +533,7 @@ impl App {
             .gap(u(8.0))
             .child(icon("open", 48.0, p.edge))
             .child(text(tr(l, "empty_title"), 18.0, p.text).font_weight(FontWeight::SEMIBOLD))
-            .child(text(tr(l, "empty_body"), 13.0, p.muted))
+            .child(text(hint, 13.0, p.muted))
             .child(div().h(u(8.0)))
             .child(press(
                 look::button("empty-open", tr(l, "open_folder"), Kind::Primary, true, p),
