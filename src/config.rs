@@ -94,9 +94,9 @@ mod tests {
     fn old_settings_still_load() {
         let c: Config = serde_json::from_str(r#"{"id3v23":true,"gone":1}"#).unwrap();
         assert!(c.id3v23 && c.show_panel);
-        assert_eq!(c.source, Source::MusicBrainz);
-        let c: Config = serde_json::from_str(r#"{"source":"deezer"}"#).unwrap();
         assert_eq!(c.source, Source::Deezer);
+        let c: Config = serde_json::from_str(r#"{"source":"musicbrainz"}"#).unwrap();
+        assert_eq!(c.source, Source::MusicBrainz);
         let mut m = vec!["a".to_string(), "b".into()];
         remember(&mut m, "b");
         assert_eq!(m, ["b", "a"]);

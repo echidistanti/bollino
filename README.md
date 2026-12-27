@@ -44,7 +44,7 @@ The window speaks English and Italian, and follows the light or dark look of the
 - Edits one file or many at once: the usual fields in a panel, all the others in *Extended tags*, and the cover, which takes pictures dropped or pasted on it.
 - Renames files from their tags and fills tags from file names, with the masks of Mp3tag: `$num(%track%,2). %title%`.
 - Finds and replaces, changes case, numbers tracks. Every batch operation shows what it would do first.
-- Finds albums on [MusicBrainz](https://musicbrainz.org) and covers on the [Cover Art Archive](https://coverartarchive.org).
+- Finds albums and covers on [Deezer](https://www.deezer.com), or on [MusicBrainz](https://musicbrainz.org) and the [Cover Art Archive](https://coverartarchive.org): the settings say which.
 - Undoes everything, names included, even after a restart: the last 100 steps.
 
 MP3, FLAC, MP4/M4A, AAC, Ogg Vorbis, Opus, Speex, WAV, AIFF, WavPack, Monkey's Audio, Musepack, DSF and DFF, through [Lofty](https://github.com/Serial-ATA/lofty-rs).
@@ -62,4 +62,4 @@ Tags are written into a copy beside the file. The copy is read back, and only th
 
 ## License
 
-MIT. The music data comes from MusicBrainz and the Cover Art Archive, which have terms of their own.
+MIT. The music data comes from Deezer, MusicBrainz and the Cover Art Archive, which have terms of their own.

@@ -28,12 +28,12 @@ const AGENT: &str = concat!(
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     #[default]
-    MusicBrainz,
     Deezer,
+    MusicBrainz,
 }
 
 impl Source {
-    pub const ALL: [Source; 2] = [Source::MusicBrainz, Source::Deezer];
+    pub const ALL: [Source; 2] = [Source::Deezer, Source::MusicBrainz];
 
     pub fn name(self) -> &'static str {
         match self {

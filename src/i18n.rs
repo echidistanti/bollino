@@ -331,8 +331,8 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ("source", "Cerca gli album su", "Look for albums on"),
     (
         "source_help",
-        "MusicBrainz conosce edizioni e ristampe, ma è spesso occupato. Deezer risponde subito e conosce gli album in streaming.",
-        "MusicBrainz knows editions and reissues, but is often busy. Deezer answers at once and knows the albums it streams.",
+        "Deezer risponde subito e conosce gli album in streaming. MusicBrainz conosce edizioni e ristampe, ma è spesso occupato.",
+        "Deezer answers at once and knows the albums it streams. MusicBrainz knows editions and reissues, but is often busy.",
     ),
     ("lang_system", "Sistema", "System"),
     (

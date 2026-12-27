@@ -100,8 +100,8 @@ click 140 700 3; shot 28-cover-menu; key Escape
 click 600 336; key ctrl+a; sleep 1; calm; shot 29-covers-differ
 key F11; sleep 2; import -window root "$out/29-full-screen.png"; key F11; sleep 1
 H=800; stop
-# From here on the albums come from Deezer.
-echo '{"source":"deezer"}' > "$BOLLINO_HOME/config.json"
+# From here on the albums come from MusicBrainz.
+echo '{"source":"musicbrainz"}' > "$BOLLINO_HOME/config.json"
 start dark en_US.UTF-8 /tmp/Musica
 click 600 438; xdotool keydown shift; click 600 506; xdotool keyup shift; calm; shot 30-dark
 key alt+1; sleep 0.5; shot 31-dark-rename; key Escape
