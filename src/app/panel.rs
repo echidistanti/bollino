@@ -14,7 +14,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, Div, Entity, ExternalPaths, FocusHandle, FontWeight, Image, ImageFormat,
-    ObjectFit, PathPromptOptions, Role, SharedString, Subscription, Window, div, img, px,
+    ObjectFit, PathPromptOptions, RenderImage, Role, SharedString, Subscription, Window, div, img, px,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -39,7 +39,10 @@ enum Cover {
     None,
     Reading,
     Picture {
-        image: Arc<Image>,
+        /// Small, to show. There is none for a picture too big to unpack or of a kind not known.
+        small: Option<Arc<RenderImage>>,
+        data: Vec<u8>,
+        mime: String,
         about: String,
     },
     /// The picked files do not have the same one.
@@ -164,8 +167,7 @@ impl App {
         self.panel.cleared = [false; COUNT];
         let turn = self.panel.turn.fetch_add(1, Ordering::Relaxed) + 1;
         if paths.is_empty() {
-            self.panel.cover = Cover::None;
-            cx.notify();
+            self.set_cover(Cover::None, cx);
             return;
         }
         if matches!(self.panel.cover, Cover::None) {
@@ -174,8 +176,7 @@ impl App {
         let latest = self.panel.turn.clone();
         let show = move |app: &mut App, new: Cover, cx: &mut Context<App>| {
             if app.panel.turn.load(Ordering::Relaxed) == turn {
-                app.panel.cover = new;
-                cx.notify();
+                app.set_cover(new, cx);
             }
         };
         let background = cx.background_executor().clone();
@@ -193,8 +194,14 @@ impl App {
             let mut different = differ(FEW).await;
             if !different {
                 let all = paths.clone();
-                let found = background.spawn(async move { cover(&all[0]) }).await;
-                let found = found.map_or(Cover::None, |(data, mime)| picture(data, &mime));
+                let still = latest.clone();
+                let found = background.spawn(async move {
+                    // Going through the list fast, most of the covers on the way are never seen.
+                    let wanted = still.load(Ordering::Relaxed) == turn;
+                    let found = if wanted { cover(&all[0]) } else { None };
+                    found.map_or(Cover::None, |(data, mime)| picture(data, mime))
+                });
+                let found = found.await;
                 app.update(cx, |app, cx| show(app, found, cx)).ok();
                 different = paths.len() > FEW && differ(paths.len()).await;
             }
@@ -203,6 +210,14 @@ impl App {
             }
         })
         .detach();
+        cx.notify();
+    }
+
+    /// Changes the cover on show, and lets go of the one before: GPUI would keep it for ever.
+    fn set_cover(&mut self, new: Cover, cx: &mut Context<Self>) {
+        if let Cover::Picture { small: Some(old), .. } = std::mem::replace(&mut self.panel.cover, new) {
+            cx.drop_image(old, None);
+        }
         cx.notify();
     }
 
@@ -398,8 +413,20 @@ impl App {
         };
         let (view, about, has): (AnyElement, SharedString, bool) = match &self.panel.cover {
             // All of it, whatever its shape: what is cut off here would be missed in the file.
-            Cover::Picture { image, about } => (
-                img(image.clone())
+            Cover::Picture { small: None, about, .. } => (
+                sign("cover", tr(l, "cover_unseen"))
+                    .border_1()
+                    .border_color(p.line)
+                    .into_any_element(),
+                about.clone().into(),
+                true,
+            ),
+            Cover::Picture {
+                small: Some(small),
+                about,
+                ..
+            } => (
+                img(small.clone())
                     .size_full()
                     .object_fit(ObjectFit::Contain)
                     .rounded(round)
@@ -555,8 +582,10 @@ impl App {
     }
 
     fn copy_cover(&self, cx: &mut Context<Self>) {
-        if let Cover::Picture { image, .. } = &self.panel.cover {
-            cx.write_to_clipboard(ClipboardItem::new_image(image));
+        if let Cover::Picture { data, mime, .. } = &self.panel.cover
+            && let Some(image) = image_of(data.clone(), mime)
+        {
+            cx.write_to_clipboard(ClipboardItem::new_image(&image));
         }
     }
 }
@@ -567,7 +596,8 @@ fn set_all(values: &mut Values, changes: &[(Field, String)]) {
     }
 }
 
-pub(super) fn image_of(data: Vec<u8>, mime: &str) -> Option<Arc<Image>> {
+/// The picture as it is, for the clipboard.
+fn image_of(data: Vec<u8>, mime: &str) -> Option<Image> {
     let format = match (mime, data.as_slice()) {
         ("image/png", _) | (_, [0x89, b'P', ..]) => ImageFormat::Png,
         ("image/jpeg" | "image/jpg", _) | (_, [0xff, 0xd8, ..]) => ImageFormat::Jpeg,
@@ -577,15 +607,28 @@ pub(super) fn image_of(data: Vec<u8>, mime: &str) -> Option<Arc<Image>> {
         ("image/webp", _) | (_, [b'R', b'I', b'F', b'F', ..]) => ImageFormat::Webp,
         _ => return None,
     };
-    Some(Arc::new(Image::from_bytes(format, data)))
+    Some(Image::from_bytes(format, data))
 }
 
-fn picture(data: Vec<u8>, mime: &str) -> Cover {
-    let size = picture_size(&data)
+/// The picture ready to be drawn, small. Takes a while with a big one: not for the thread of the window.
+pub(super) fn shown(data: &[u8]) -> Option<Arc<RenderImage>> {
+    // Twice as wide as the panel at 200%, for the screens with small pixels.
+    let mut picture = bollino::picture::preview(data, 1052)?;
+    // GPUI wants blue first.
+    for pixel in picture.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(picture)])))
+}
+
+fn picture(data: Vec<u8>, mime: String) -> Cover {
+    let about = picture_size(&data)
         .map(|(w, h)| format!("{w} × {h}"))
         .unwrap_or_default();
-    match image_of(data, mime) {
-        Some(image) => Cover::Picture { image, about: size },
-        None => Cover::None,
+    Cover::Picture {
+        small: shown(&data),
+        data,
+        mime,
+        about,
     }
 }

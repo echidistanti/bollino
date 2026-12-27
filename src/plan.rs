@@ -290,7 +290,7 @@ mod tests {
             .map(|(n, r)| (n, r.path.clone(), r.target.clone().unwrap()))
             .collect();
         assert_eq!(taken(&moves, || true), [0]);
-        assert_eq!(taken(&moves, || false), []);
+        assert!(taken(&moves, || false).is_empty());
         assert_eq!(rows[1].target.as_deref(), Some(&*d.path().join("Largo.mp3")));
         let rows = rename(&items(&s), &Mask::parse("%genre%").unwrap());
         assert!(rows.iter().all(|r| r.status == Status::NoName));

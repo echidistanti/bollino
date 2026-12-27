@@ -20,9 +20,16 @@ sed "s/^Type=Application$/Type=Application\nX-AppImage-Version=$v/" packaging/bo
 cp assets/icon-256.png AppDir/bollino.png
 cp assets/icon-256.png AppDir/usr/share/icons/hicolor/256x256/apps/bollino.png
 ln -s usr/bin/bollino AppDir/AppRun
-curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+# Always the same tools, checked: what they are made of ends up on the computers of others.
+github=https://github.com/AppImage
+curl -fsSL -o appimagetool $github/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+curl -fsSL -o runtime $github/type2-runtime/releases/download/20251108/runtime-x86_64
+sha256sum -c <<'SUMS'
+ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool
+2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime
+SUMS
 chmod +x appimagetool
 name="Bollino-$v-x86_64.AppImage"
-(cd dist && ARCH=x86_64 ../appimagetool --appimage-extract-and-run \
+(cd dist && ARCH=x86_64 ../appimagetool --appimage-extract-and-run --runtime-file ../runtime \
   -u "gh-releases-zsync|echidistanti|bollino|latest|Bollino-*-x86_64.AppImage.zsync" ../AppDir "$name")
 test -f "dist/$name.zsync"
