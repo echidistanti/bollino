@@ -26,7 +26,7 @@ type Tool = (&'static str, &'static str, bool, &'static str, Go);
 
 impl Render for App {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.look_around(window, cx);
+        cx.defer_in(window, |app, window, cx| app.look_around(window, cx));
         let p = pal(cx);
         let l = self.lang();
         let empty = self.list(cx).rows.is_empty();

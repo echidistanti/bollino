@@ -357,7 +357,7 @@ impl App {
         self.focus.focus(window, cx);
     }
 
-    /// Takes note of what the menus depend on and only the window knows.
+    /// Takes note of what the menus depend on and only the window knows. For when it has been drawn: it asks the drawing.
     fn look_around(&mut self, window: &Window, cx: &mut Context<Self>) {
         let around = window.context_stack();
         let on = |name| around.iter().any(|c| c.contains(name));
@@ -374,9 +374,7 @@ impl App {
         let full_screen = window.is_fullscreen();
         if (keyboard, full_screen) != (self.keyboard, self.full_screen) {
             (self.keyboard, self.full_screen) = (keyboard, full_screen);
-            // Not now, while the window is being drawn.
-            let app = cx.entity();
-            cx.defer(move |cx| app.update(cx, |_, cx| cx.notify()));
+            cx.notify();
         }
     }
 
