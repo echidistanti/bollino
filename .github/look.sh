@@ -62,6 +62,8 @@ calm; shot 01-empty
 stop
 start light it_IT.UTF-8 /tmp/Musica
 calm; shot 02-list
+# Sorting: a click on the name of the column, on the empty part of its header, and at its very edge.
+click 530 117; calm; shot 02-sort-name; click 620 117; calm; shot 02-sort-empty; click 514 108; calm; shot 02-sort-back
 click 600 369; xdotool keydown shift; click 600 425; xdotool keyup shift; calm; shot 03-picked
 click 60 19; shot 04-menu; key Escape
 click 180 19; shot 05-menu-view; key Escape

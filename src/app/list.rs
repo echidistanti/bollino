@@ -7,10 +7,12 @@ use bollino::i18n::{Lang, tr};
 use bollino::scan::natural;
 use bollino::tags::Song;
 use gpui_kit::component::menu::PopupMenu;
-use gpui_kit::component::table::{Column, ColumnSort, TableDelegate, TableState};
+use gpui_kit::component::table::{Column, TableDelegate, TableState};
 use gpui_kit::component::{SelectionKey, h_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Edges, FontWeight, Pixels, SharedString, Stateful, Window, div, px};
+use gpui_kit::{
+    App, ClickEvent, Context, Div, Edges, FontWeight, Pixels, Role, SharedString, Stateful, Window, div, px,
+};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -143,6 +145,16 @@ impl List {
         }
     }
 
+    /// A click on the header of a column: down, then up, then back to the order the files were found in.
+    fn turn(&mut self, key: &str) {
+        self.sort = match &self.sort {
+            Some((k, true)) if k == key => Some((key.into(), false)),
+            Some((k, false)) if k == key => None,
+            _ => Some((key.into(), true)),
+        };
+        self.arrange();
+    }
+
     fn cell(&self, song: &Song, key: &str) -> String {
         match key {
             "_file" => song.path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
@@ -241,22 +253,7 @@ impl TableDelegate for List {
                 top: px(0.0),
                 bottom: px(0.0),
             });
-        let column = match &self.sort {
-            Some((k, true)) if *k == key => column.descending(),
-            Some((k, false)) if *k == key => column.ascending(),
-            _ => column.sortable(),
-        };
         if numeric(&key) { column.text_right() } else { column }
-    }
-
-    fn perform_sort(&mut self, ix: usize, sort: ColumnSort, _: &mut Window, _: &mut Context<TableState<Self>>) {
-        let key = self.columns[ix].clone();
-        self.sort = match sort {
-            ColumnSort::Default => None,
-            ColumnSort::Ascending => Some((key, false)),
-            ColumnSort::Descending => Some((key, true)),
-        };
-        self.arrange();
     }
 
     fn move_column(&mut self, from: usize, to: usize, _: &mut Window, _: &mut Context<TableState<Self>>) {
@@ -270,15 +267,49 @@ impl TableDelegate for List {
 
     fn render_th(&mut self, ix: usize, _: &mut Window, cx: &mut Context<TableState<Self>>) -> impl IntoElement {
         let p = pal(cx);
+        let key = self.columns[ix].clone();
         let name = self.column(ix, cx).name;
-        div()
+        let (sign, on) = match &self.sort {
+            Some((k, true)) if *k == key => ("sort-down", true),
+            Some((k, false)) if *k == key => ("sort-up", true),
+            _ => ("sort", false),
+        };
+        // The library sorts from its small sign alone. Here the whole header does, up to the edges of its cell.
+        let side = px(10.0 * self.zoom);
+        h_flex()
+            .id(("sort", ix))
+            .role(Role::Button)
+            .aria_label(format!("{} {name}", tr(self.lang, "sort_by")))
             .flex_1()
             .min_w_0()
-            .truncate()
-            .text_size(u(12.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(p.muted)
-            .child(name)
+            .h_full()
+            .mx(-side)
+            .px(side)
+            .gap(u(4.0))
+            .items_center()
+            .hover(move |s| s.bg(p.hover))
+            .on_click(cx.listener(move |table, e: &ClickEvent, _, cx| {
+                // A header that was dragged is a column being moved.
+                if let ClickEvent::Mouse(m) = e
+                    && (m.up.position - m.down.position).magnitude() > 5.0
+                {
+                    return;
+                }
+                table.delegate_mut().turn(&key);
+                table.refresh(cx);
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(u(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.muted)
+                    .child(name),
+            )
+            .child(icon(sign, 12.0, p.text).when(!on, |s| s.opacity(0.5)))
     }
 
     fn render_tr(&mut self, row: usize, _: &mut Window, _: &mut Context<TableState<Self>>) -> Stateful<Div> {
@@ -427,6 +458,12 @@ mod tests {
         l.sort = Some(("title".into(), false));
         l.arrange();
         assert_eq!(ids(&l), [3, 2, 1], "the one without a title goes last");
+        l.turn("title");
+        assert_eq!(ids(&l), [1, 2, 3], "back to how they were found");
+        l.turn("title");
+        assert_eq!(l.sort, Some(("title".into(), true)));
+        l.turn("title");
+        assert_eq!(ids(&l), [3, 2, 1]);
         l.filter = "lar mp3".into();
         l.arrange();
         assert_eq!(ids(&l), [2]);

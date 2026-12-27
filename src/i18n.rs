@@ -129,6 +129,7 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ("close", "Chiudi", "Close"),
     ("toolbar_name", "Strumenti", "Tools"),
     ("list_name", "Elenco dei file", "File list"),
+    ("sort_by", "Ordina per", "Sort by"),
     ("no_music", "Nessuna cartella", "No folder"),
     ("empty_title", "Apri una cartella di musica", "Open a folder of music"),
     (
