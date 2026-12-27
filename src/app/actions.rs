@@ -1,9 +1,10 @@
 //! Every command of the window: its key and its place in the menus. The toolbar is a shortcut to some of them.
 
-use super::App;
+use super::{App, Keyboard};
 use bollino::field::Field;
 use bollino::history::Kind;
 use bollino::i18n::{Lang, tr};
+use gpui_kit::component::input::{Copy, Cut, Paste};
 use gpui_kit::{App as Cx, KeyBinding, Menu, MenuItem, SharedString};
 
 gpui_kit::actions!(
@@ -11,7 +12,6 @@ gpui_kit::actions!(
     [
         OpenFolder,
         OpenFiles,
-        Paste,
         Save,
         Reload,
         Play,
@@ -29,6 +29,7 @@ gpui_kit::actions!(
         ZoomIn,
         ZoomOut,
         ZoomReset,
+        FullScreen,
         Extended,
         CoverSet,
         CoverRemove,
@@ -60,6 +61,8 @@ pub struct ToggleColumn {
 /// The whole window, a dialog, and the buttons at its foot.
 pub const WINDOW: &str = "Bollino";
 pub const DIALOG: &str = "BollinoDialog";
+/// The cover, when it is the one selected.
+pub const COVER: &str = "BollinoCover";
 
 macro_rules! command {
     ($key:literal) => {
@@ -100,6 +103,15 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new(command!("+"), ZoomIn, w),
         KeyBinding::new(command!("-"), ZoomOut, w),
         KeyBinding::new(command!("0"), ZoomReset, w),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") { "ctrl-cmd-f" } else { "f11" },
+            FullScreen,
+            w,
+        ),
+        KeyBinding::new(command!("x"), Cut, Some(COVER)),
+        KeyBinding::new(command!("c"), Copy, Some(COVER)),
+        KeyBinding::new("delete", CoverRemove, Some(COVER)),
+        KeyBinding::new("backspace", CoverRemove, Some(COVER)),
         KeyBinding::new("alt-t", Extended, w),
         KeyBinding::new(command!("m"), Online, w),
         KeyBinding::new("alt-1", Rename, w),
@@ -127,6 +139,11 @@ pub struct MenuState {
     pub selected: usize,
     pub undo: Option<Kind>,
     pub redo: Option<Kind>,
+    /// There is something to cut and copy where the keyboard is.
+    pub copy: bool,
+    /// The keyboard is in a text field.
+    pub typing: bool,
+    pub full_screen: bool,
     pub panel: bool,
     pub toolbar: bool,
     pub columns: Vec<String>,
@@ -218,17 +235,44 @@ pub fn menus(s: &MenuState) -> Vec<Menu> {
             MenuItem::action(undo_label(l, s.undo), Undo).disabled(!free || s.undo.is_none()),
             MenuItem::action(redo_label(l, s.redo), Redo).disabled(!free || s.redo.is_none()),
             sep(),
+            MenuItem::action(tr(l, "cut"), Cut).disabled(!s.copy),
+            MenuItem::action(tr(l, "copy"), Copy).disabled(!s.copy),
+            MenuItem::action(tr(l, "paste"), Paste).disabled(!free && !s.typing),
+            sep(),
             MenuItem::action(tr(l, "select_all"), SelectAllFiles).disabled(!any),
             MenuItem::action(tr(l, "find"), Find).disabled(!any),
         ]),
         Menu::new(tr(l, "menu_view")).items([
-            MenuItem::action(tr(l, "show_panel"), TogglePanel).checked(s.panel),
-            MenuItem::action(tr(l, "show_toolbar"), ToggleToolbar).checked(s.toolbar),
+            MenuItem::action(
+                if s.toolbar {
+                    tr(l, "hide_toolbar")
+                } else {
+                    tr(l, "show_toolbar")
+                },
+                ToggleToolbar,
+            ),
+            MenuItem::action(
+                if s.panel {
+                    tr(l, "hide_panel")
+                } else {
+                    tr(l, "show_panel")
+                },
+                TogglePanel,
+            ),
             MenuItem::submenu(Menu::new(tr(l, "columns")).items(columns)),
             sep(),
             MenuItem::action(tr(l, "zoom_in"), ZoomIn),
             MenuItem::action(tr(l, "zoom_out"), ZoomOut),
             MenuItem::action(tr(l, "zoom_reset"), ZoomReset),
+            sep(),
+            MenuItem::action(
+                if s.full_screen {
+                    tr(l, "full_screen_exit")
+                } else {
+                    tr(l, "full_screen")
+                },
+                FullScreen,
+            ),
         ]),
         Menu::new(tr(l, "menu_tag")).items([
             MenuItem::action(tr(l, "extended"), Extended).disabled(!some),
@@ -269,6 +313,9 @@ pub fn shortcuts() -> Vec<(&'static str, String)> {
                 k("Y")
             },
         ),
+        ("cut", k("X")),
+        ("copy", k("C")),
+        ("paste", k("V")),
         ("select_all", k("A")),
         ("find", k("F")),
         ("extended", "Alt+T".into()),
@@ -280,6 +327,14 @@ pub fn shortcuts() -> Vec<(&'static str, String)> {
         ("number", "Alt+5".into()),
         ("play", k("P")),
         ("reload", "F5".into()),
+        (
+            "full_screen",
+            if cfg!(target_os = "macos") {
+                "⌃⌘F".into()
+            } else {
+                "F11".into()
+            },
+        ),
         ("settings", k(",")),
     ]
 }
@@ -293,6 +348,13 @@ impl App {
             selected: self.list(cx).picked.len(),
             undo: self.undo.map(|u| u.0),
             redo: self.redo.map(|u| u.0),
+            copy: match self.keyboard {
+                Keyboard::Text => true,
+                Keyboard::Cover => self.panel.has_picture(),
+                Keyboard::Elsewhere => false,
+            },
+            typing: self.keyboard == Keyboard::Text,
+            full_screen: self.full_screen,
             panel: self.config.show_panel,
             toolbar: self.config.show_toolbar,
             columns: self.config.columns.clone(),
@@ -315,6 +377,9 @@ mod tests {
             selected: 1,
             undo: Some(Kind::Tags),
             redo: None,
+            copy: false,
+            typing: false,
+            full_screen: false,
             panel: true,
             toolbar: true,
             columns: vec!["title".into()],

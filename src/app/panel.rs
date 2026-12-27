@@ -1,23 +1,25 @@
 //! The tag panel: the fields of the picked files and their cover. What is typed goes into the files when the selection
 //! changes, with Enter and with Save.
 
-use super::actions::{CoverRemove, CoverSet};
+use super::actions::{COVER, CoverRemove, CoverSet};
 use super::{App, Job, Status};
 use crate::look::{self, Kind, icon, labelled, pal, press, text, u};
 use bollino::field::{COUNT, Field, Values};
 use bollino::i18n::{files, tr};
-use bollino::tags::{CoverEdit, Edit, cover, picture_size};
-use gpui_kit::component::input::{InputEvent, InputState};
+use bollino::tags::{CoverEdit, Edit, cover, covers_differ, picture_size};
+use gpui_kit::component::input::{Copy, Cut, InputEvent, InputState, Paste};
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, Entity, ExternalPaths, FontWeight, Image, ImageFormat, ObjectFit, PathPromptOptions,
-    SharedString, Subscription, Window, div, img, px,
+    AnyElement, ClipboardItem, Context, Div, Entity, ExternalPaths, FocusHandle, FontWeight, Image, ImageFormat,
+    ObjectFit, PathPromptOptions, Role, SharedString, Subscription, Window, div, img, px,
 };
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub struct Panel {
     inputs: [Entity<InputState>; COUNT],
@@ -28,14 +30,20 @@ pub struct Panel {
     ids: Vec<u64>,
     cover: Cover,
     /// Tells the answer for these files from a late one for others.
-    turn: u64,
+    turn: Arc<AtomicU64>,
+    cover_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
 enum Cover {
     None,
     Reading,
-    Picture { image: Arc<Image>, about: String },
+    Picture {
+        image: Arc<Image>,
+        about: String,
+    },
+    /// The picked files do not have the same one.
+    Different,
 }
 
 impl Panel {
@@ -61,9 +69,14 @@ impl Panel {
             cleared: [false; COUNT],
             ids: Vec::new(),
             cover: Cover::None,
-            turn: 0,
+            turn: Arc::default(),
+            cover_focus: cx.focus_handle().tab_stop(true),
             _subscriptions: subscriptions,
         }
+    }
+
+    pub fn has_picture(&self) -> bool {
+        matches!(self.cover, Cover::Picture { .. })
     }
 
     /// The fields whose text is not the one in the files.
@@ -116,7 +129,7 @@ impl App {
     /// Fills the panel from the picked files.
     pub(super) fn load_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let l = self.lang();
-        let (ids, common, first) = {
+        let (ids, common, paths) = {
             let list = self.list(cx);
             let rows = if list.picked.is_empty() {
                 Vec::new()
@@ -131,7 +144,8 @@ impl App {
                 }
             });
             let ids: Vec<u64> = rows.iter().map(|r| r.id).collect();
-            (ids, common, rows.first().map(|r| r.song.path.clone()))
+            let good = rows.iter().filter(|r| r.song.error.is_none());
+            (ids, common, good.map(|r| r.song.path.clone()).collect::<Vec<_>>())
         };
         for ((f, input), value) in Field::ALL.into_iter().zip(&self.panel.inputs).zip(&common) {
             let hint = match (value, f) {
@@ -148,26 +162,45 @@ impl App {
         self.panel.ids = ids;
         self.panel.common = common;
         self.panel.cleared = [false; COUNT];
-        self.panel.turn += 1;
-        let turn = self.panel.turn;
-        let Some(path) = first else {
+        let turn = self.panel.turn.fetch_add(1, Ordering::Relaxed) + 1;
+        if paths.is_empty() {
             self.panel.cover = Cover::None;
             cx.notify();
             return;
-        };
+        }
         if matches!(self.panel.cover, Cover::None) {
             self.panel.cover = Cover::Reading;
         }
-        let work = cx.background_executor().spawn(async move { cover(&path) });
+        let latest = self.panel.turn.clone();
+        let show = move |app: &mut App, new: Cover, cx: &mut Context<App>| {
+            if app.panel.turn.load(Ordering::Relaxed) == turn {
+                app.panel.cover = new;
+                cx.notify();
+            }
+        };
+        let background = cx.background_executor().clone();
         cx.spawn(async move |app, cx| {
-            let found = work.await;
-            app.update(cx, |app, cx| {
-                if app.panel.turn == turn {
-                    app.panel.cover = found.map_or(Cover::None, |(data, mime)| picture(data, &mime));
-                    cx.notify();
-                }
-            })
-            .ok();
+            // An album is told at once. In a longer pick the first cover shows while the others are being compared.
+            let paths = Arc::new(paths);
+            let differ = |n: usize| {
+                let (paths, latest) = (paths.clone(), latest.clone());
+                background.spawn(async move {
+                    let some = paths.iter().take(n).map(PathBuf::as_path);
+                    covers_differ(some, || latest.load(Ordering::Relaxed) == turn)
+                })
+            };
+            const FEW: usize = 40;
+            let mut different = differ(FEW).await;
+            if !different {
+                let all = paths.clone();
+                let found = background.spawn(async move { cover(&all[0]) }).await;
+                let found = found.map_or(Cover::None, |(data, mime)| picture(data, &mime));
+                app.update(cx, |app, cx| show(app, found, cx)).ok();
+                different = paths.len() > FEW && differ(paths.len()).await;
+            }
+            if different {
+                app.update(cx, |app, cx| show(app, Cover::Different, cx)).ok();
+            }
         })
         .detach();
         cx.notify();
@@ -353,6 +386,16 @@ impl App {
         let l = self.lang();
         let p = pal(cx);
         let round = px(7.0);
+        let sign = |name, words| {
+            v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .gap(u(8.0))
+                .rounded(round)
+                .child(icon(name, 48.0, p.muted))
+                .child(text(words, 13.0, p.muted))
+        };
         let (view, about, has): (AnyElement, SharedString, bool) = match &self.panel.cover {
             // All of it, whatever its shape: what is cut off here would be missed in the file.
             Cover::Picture { image, about } => (
@@ -366,32 +409,46 @@ impl App {
             ),
             Cover::Reading => (div().into_any_element(), "".into(), false),
             Cover::None => (
-                press(
-                    look::control("cover-empty", gpui_kit::Role::Button, tr(l, "cover_add"), true, p)
-                        .size_full()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap(u(8.0))
-                        .rounded(round)
-                        .border_1()
-                        .border_dashed()
-                        .border_color(p.edge)
-                        .hover(move |s| s.bg(p.hover))
-                        .child(icon("cover-load", 48.0, p.muted))
-                        .child(text(tr(l, "cover_hint"), 13.0, p.muted)),
-                    true,
-                    None,
-                    cx.listener(|app, _, window, cx| app.on_cover_set(&CoverSet, window, cx)),
-                ),
+                sign("cover-load", tr(l, "cover_hint"))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(p.edge)
+                    .hover(move |s| s.bg(p.hover))
+                    .into_any_element(),
                 tr(l, "cover_none").into(),
                 false,
             ),
+            // Showing one of them would say it is the cover of all.
+            Cover::Different => (
+                sign("covers", tr(l, "covers_differ"))
+                    .border_1()
+                    .border_color(p.line)
+                    .into_any_element(),
+                "".into(),
+                true,
+            ),
         };
+        let set = if has { "cover_replace" } else { "cover_add" };
+        let empty = matches!(self.panel.cover, Cover::None);
         let dragged = self.drag_pictures && cx.has_active_drag();
         let well = div()
             .id("cover-well")
+            .key_context(COVER)
+            .track_focus(&self.panel.cover_focus)
+            .role(if empty { Role::Button } else { Role::Image })
+            .aria_label(if empty { tr(l, "cover_add") } else { tr(l, "cover") })
+            .rounded(round)
+            .focus(move |s| s.shadow(look::ring(p)))
+            .when(empty, |s| {
+                s.on_click(cx.listener(|app, _, window, cx| app.on_cover_set(&CoverSet, window, cx)))
+            })
+            .when(self.panel.has_picture(), |s| {
+                s.on_action(cx.listener(|app, _: &Copy, _, cx| app.copy_cover(cx)))
+                    .on_action(cx.listener(|app, _: &Cut, window, cx| {
+                        app.copy_cover(cx);
+                        app.on_cover_remove(&CoverRemove, window, cx);
+                    }))
+            })
             .relative()
             .w_full()
             .h(u(263.0))
@@ -415,14 +472,29 @@ impl App {
                         .child(text(tr(l, "cover_use"), 13.0, p.text).font_weight(FontWeight::SEMIBOLD)),
                 )
             })
-            .can_drop(|dragged, _, _| dragged.downcast_ref().is_some_and(look::pictures))
+            .can_drop(|dragged, _, _| {
+                dragged
+                    .downcast_ref::<ExternalPaths>()
+                    .is_some_and(|paths| look::pictures(paths.paths()))
+            })
             .on_drop(cx.listener(|app, paths: &ExternalPaths, window, cx| {
                 cx.stop_propagation();
                 if let Some(path) = paths.paths().first() {
                     app.cover_from(path, window, cx);
                 }
-            }));
-        let set = if has { "cover_replace" } else { "cover_add" };
+            }))
+            .context_menu({
+                let (focus, copy) = (self.panel.cover_focus.clone(), self.panel.has_picture());
+                move |menu, _, _| {
+                    menu.action_context(focus.clone())
+                        .menu_with_enable(tr(l, "cut"), Box::new(Cut), copy)
+                        .menu_with_enable(tr(l, "copy"), Box::new(Copy), copy)
+                        .menu(tr(l, "paste"), Box::new(Paste))
+                        .separator()
+                        .menu(tr(l, set), Box::new(CoverSet))
+                        .menu_with_enable(tr(l, "cover_delete"), Box::new(CoverRemove), has)
+                }
+            });
         v_flex()
             .flex_shrink_0()
             .gap(u(8.0))
@@ -454,23 +526,38 @@ impl App {
     }
 
     /// Puts the picture in this file on the picked songs.
-    fn cover_from(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn cover_from(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        match std::fs::read(path) {
+            Ok(data) => self.cover_data(data, window, cx),
+            Err(_) => self.refuse_cover("err_unreadable", cx),
+        }
+    }
+
+    pub(super) fn cover_data(&mut self, data: Vec<u8>, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialog.is_some() {
             return;
         }
-        let key = match std::fs::read(path) {
-            Ok(data) if picture_size(&data).is_some() => {
-                self.edit_cover(CoverEdit::Front(Arc::new(data)), window, cx);
-                return;
-            }
-            Ok(_) => "cover_kind",
-            Err(_) => "err_unreadable",
-        };
+        if self.list(cx).picked.is_empty() {
+            self.refuse_cover("cover_pick", cx);
+        } else if picture_size(&data).is_none() {
+            self.refuse_cover("cover_kind", cx);
+        } else {
+            self.edit_cover(CoverEdit::Front(Arc::new(data)), window, cx);
+        }
+    }
+
+    fn refuse_cover(&mut self, why: &'static str, cx: &mut Context<Self>) {
         self.status = Some(Status {
             bad: true,
-            ..Status::plain(tr(self.lang(), key))
+            ..Status::plain(tr(self.lang(), why))
         });
         cx.notify();
+    }
+
+    fn copy_cover(&self, cx: &mut Context<Self>) {
+        if let Cover::Picture { image, .. } = &self.panel.cover {
+            cx.write_to_clipboard(ClipboardItem::new_image(image));
+        }
     }
 }
 

@@ -10,8 +10,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, App, Bounds, BoxShadow, ClickEvent, ClipboardEntry, DefiniteLength, Div, ElementId, Entity,
     ExternalPaths, Global, Hsla, MouseButton, PathBuilder, Pixels, Point, Rems, Role, SharedString, Stateful, Svg,
-    Toggled, Window, WindowAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions, canvas, div,
-    font, point, px, relative, rems, rgb, size, svg, white,
+    TextRun, Toggled, Window, WindowAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions,
+    canvas, div, font, point, px, relative, rems, rgb, size, svg, white,
 };
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -313,7 +313,7 @@ pub fn caption_button(
 }
 
 /// The outline that shows which control the keyboard has reached. A shadow, so it takes no room and moves nothing.
-fn ring(p: Pal) -> Vec<BoxShadow> {
+pub fn ring(p: Pal) -> Vec<BoxShadow> {
     vec![BoxShadow::new(px(0.0), px(0.0), p.accent).spread_radius(px(2.0))]
 }
 
@@ -564,13 +564,35 @@ pub fn drop_cover(label: impl Into<SharedString>, p: Pal) -> Div {
 }
 
 /// Whether all of these are pictures, going by their names.
-pub fn pictures(paths: &ExternalPaths) -> bool {
+pub fn pictures(paths: &[PathBuf]) -> bool {
     const KINDS: [&str; 9] = ["jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff", "avif"];
     let picture = |p: &PathBuf| {
         p.extension()
             .is_some_and(|e| KINDS.iter().any(|k| e.eq_ignore_ascii_case(k)))
     };
-    !paths.paths().is_empty() && paths.paths().iter().all(picture)
+    !paths.is_empty() && paths.iter().all(picture)
+}
+
+/// The picture on the clipboard, copied in a browser or in an image editor.
+pub fn clipboard_picture(cx: &App) -> Option<Vec<u8>> {
+    cx.read_from_clipboard()?.into_entries().find_map(|e| match e {
+        ClipboardEntry::Image(i) => Some(i.bytes),
+        _ => None,
+    })
+}
+
+/// How wide a line of text comes out, at this size and the zoom of now.
+pub fn width_of(text: &'static str, size: f32, window: &Window, cx: &App) -> f32 {
+    let run = TextRun {
+        len: text.len(),
+        font: font(cx.theme().font_family.clone()),
+        color: pal(cx).text,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let size = px(size / REM * f32::from(window.rem_size()));
+    f32::from(window.text_system().shape_line(text.into(), size, &[run], None).width)
 }
 
 /// The files copied in a file manager. Text on the clipboard is left to the app, which knows how to read paths in it.

@@ -7,12 +7,15 @@ use super::{App, Job};
 use crate::assets::MARK;
 use crate::look::{self, Caption, Kind, caption_button, icon, pal, press, text, u};
 use bollino::i18n::{files, tr};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::Paste;
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::table::DataTable;
 use gpui_kit::component::{Sizable as _, Size, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Decorations, Div, DragMoveEvent, ExternalPaths, FontWeight, MouseButton, Role, SharedString,
-    Window, div, img, px,
+    Action, AnyElement, Context, Decorations, Div, DragMoveEvent, ExternalPaths, FontWeight, MouseButton, Role,
+    SharedString, Window, div, img, px,
 };
 
 const SITE: &str = "https://github.com/echidistanti/bollino";
@@ -23,11 +26,12 @@ type Tool = (&'static str, &'static str, bool, &'static str, Go);
 
 impl Render for App {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.look_around(window, cx);
         let p = pal(cx);
         let l = self.lang();
         let empty = self.list(cx).rows.is_empty();
         let title = self.title(window, cx);
-        let toolbar = self.config.show_toolbar.then(|| self.toolbar(cx));
+        let toolbar = self.config.show_toolbar.then(|| self.toolbar(window, cx));
         let body = if empty && self.load.is_none() {
             self.empty(cx)
         } else {
@@ -113,6 +117,7 @@ impl Render for App {
                 cx.notify();
             }))
             .on_action(cx.listener(Self::on_toggle_column))
+            .on_action(|_: &FullScreen, window, _| window.toggle_fullscreen())
             .on_action(cx.listener(|app, _: &ZoomIn, _, cx| app.set_zoom(app.zoom + 0.1, cx)))
             .on_action(cx.listener(|app, _: &ZoomOut, _, cx| app.set_zoom(app.zoom - 0.1, cx)))
             .on_action(cx.listener(|app, _: &ZoomReset, _, cx| app.set_zoom(1.0, cx)))
@@ -143,7 +148,7 @@ impl Render for App {
             .child(foot)
             .children(dialog)
             .on_drag_move(cx.listener(|app, e: &DragMoveEvent<ExternalPaths>, _, cx| {
-                let pictures = look::pictures(e.drag(cx));
+                let pictures = look::pictures(e.drag(cx).paths());
                 if app.drag_pictures != pictures {
                     app.drag_pictures = pictures;
                     cx.notify();
@@ -154,6 +159,20 @@ impl Render for App {
         look::drop_zone(root, move |paths, window, cx| {
             app.update(cx, |app, cx| app.dropped(paths, window, cx)).ok();
         })
+    }
+}
+
+/// The command of the menus that a button of the toolbar stands for.
+fn tool_action(command: &str) -> Box<dyn Action> {
+    match command {
+        "open_folder" => Box::new(OpenFolder),
+        "save" => Box::new(Save),
+        "rename" => Box::new(Rename),
+        "from_name" => Box::new(FromName),
+        "replace" => Box::new(Replace),
+        "case" => Box::new(ChangeCase),
+        "number" => Box::new(Number),
+        _ => Box::new(Online),
     }
 }
 
@@ -236,7 +255,7 @@ impl App {
         // Where the desktop draws the frame itself, its buttons are there already.
         let ours = cfg!(windows)
             || (cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Client { .. }));
-        let (size_icon, size_name) = if window.is_maximized() {
+        let (size_icon, size_name) = if window.is_maximized() || window.is_fullscreen() {
             (Caption::Restore, "restore")
         } else {
             (Caption::Maximize, "maximize")
@@ -266,7 +285,13 @@ impl App {
                 size_icon,
                 tr(l, size_name).into(),
                 p,
-                |window, _| window.zoom_window(),
+                |window, _| {
+                    if window.is_fullscreen() {
+                        window.toggle_fullscreen();
+                    } else {
+                        window.zoom_window();
+                    }
+                },
             ))
             .child(caption_button(
                 "close",
@@ -306,7 +331,49 @@ impl App {
         )
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The buttons there is no room for, the least used first, and how wide the filter is. `tools` has the name and the
+    /// label of each button, by group.
+    fn squeeze(
+        &self,
+        tools: &[Vec<(&'static str, &'static str)>],
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> (Vec<&'static str>, f32) {
+        const LEAST_USED: [&str; 7] = ["number", "case", "replace", "from-name", "online", "rename", "save"];
+        let k = self.zoom;
+        let framed = matches!(window.window_decorations(), Decorations::Client { .. })
+            && !window.is_maximized()
+            && !window.is_fullscreen();
+        let room = f32::from(window.viewport_size().width) - if framed { look::SHADOW } else { 0.0 };
+        let wide = |label| (look::width_of(label, 12.0, window, cx) + 16.0 * k).max(66.0 * k);
+        let needed = |hidden: &[&str], filter: f32| {
+            let mut parts: Vec<f32> = tools
+                .iter()
+                .filter_map(|group| {
+                    let shown: Vec<f32> = group
+                        .iter()
+                        .filter(|(name, _)| !hidden.contains(name))
+                        .map(|(_, label)| wide(label))
+                        .collect();
+                    (!shown.is_empty()).then(|| shown.iter().sum::<f32>() + 2.0 * k * (shown.len() - 1) as f32)
+                })
+                .collect();
+            if !hidden.is_empty() {
+                parts.push(wide(tr(self.lang(), "tool_more")));
+            }
+            parts.iter().sum::<f32>() + 20.0 * k * (parts.len() + 1) as f32 + (24.0 + filter) * k
+        };
+        if needed(&[], 230.0) <= room {
+            return (Vec::new(), 230.0);
+        }
+        let filter = 150.0;
+        let n = (0..LEAST_USED.len())
+            .find(|n| needed(&LEAST_USED[..*n], filter) <= room)
+            .unwrap_or(LEAST_USED.len());
+        (LEAST_USED[..n].to_vec(), filter)
+    }
+
+    fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let l = self.lang();
         let p = pal(cx);
         let any = !self.list(cx).rows.is_empty();
@@ -337,36 +404,51 @@ impl App {
             ],
             &[("online", "tool_online", any, "online", |a, w, cx| a.open_online(w, cx))],
         ];
+        let tools: [Vec<(&'static str, &'static str)>; 3] =
+            groups.map(|g| g.iter().map(|t| (t.0, tr(l, t.1))).collect());
+        let (hidden, filter) = self.squeeze(&tools, window, cx);
+        let more: Vec<(&'static str, bool)> = groups
+            .iter()
+            .flat_map(|g| g.iter())
+            .filter(|t| hidden.contains(&t.0))
+            .map(|t| (t.3, t.2))
+            .collect();
         let keys = shortcuts();
-        let groups = groups.map(|group| {
-            h_flex()
-                .gap(u(2.0))
-                .children(group.iter().map(|(name, label, on, command, go)| {
-                    let (label, on, go) = (tr(l, label), *on, *go);
-                    let hint = keys
-                        .iter()
-                        .find(|(k, _)| k == command)
-                        .map(|(k, keys)| SharedString::from(format!("{} ({keys})", tr(l, k).trim_end_matches('…'))));
-                    press(
-                        look::control(*name, Role::Button, label, on, p)
-                            .min_w(u(66.0))
-                            .h(u(52.0))
-                            .px(u(7.0))
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .justify_center()
-                            .gap(u(4.0))
-                            .rounded(px(9.0))
-                            .when(on, |s| s.hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed)))
-                            .child(icon(name, 22.0, p.text))
-                            .child(text(label, 12.0, p.text).whitespace_nowrap()),
-                        on,
-                        hint,
-                        cx.listener(move |app, _, window, cx| go(app, window, cx)),
-                    )
-                }))
-        });
+        let shown = groups.into_iter().filter(|g| g.iter().any(|t| !hidden.contains(&t.0)));
+        let groups: Vec<Div> =
+            shown
+                .map(|group| {
+                    h_flex()
+                        .flex_shrink_0()
+                        .gap(u(2.0))
+                        .children(group.iter().filter(|t| !hidden.contains(&t.0)).map(
+                            |(name, label, on, command, go)| {
+                                let (label, on, go) = (tr(l, label), *on, *go);
+                                let hint = keys.iter().find(|(k, _)| k == command).map(|(k, keys)| {
+                                    SharedString::from(format!("{} ({keys})", tr(l, k).trim_end_matches('…')))
+                                });
+                                press(
+                                    look::control(*name, Role::Button, label, on, p)
+                                        .min_w(u(66.0))
+                                        .h(u(52.0))
+                                        .px(u(7.0))
+                                        .flex()
+                                        .flex_col()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap(u(4.0))
+                                        .rounded(px(9.0))
+                                        .when(on, |s| s.hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed)))
+                                        .child(icon(name, 22.0, p.text))
+                                        .child(text(label, 12.0, p.text).whitespace_nowrap()),
+                                    on,
+                                    hint,
+                                    cx.listener(move |app, _, window, cx| go(app, window, cx)),
+                                )
+                            },
+                        ))
+                })
+                .collect();
         h_flex()
             .id("toolbar")
             .role(Role::Toolbar)
@@ -381,12 +463,36 @@ impl App {
             .border_b_1()
             .border_color(p.line)
             .children(groups)
+            .when(!more.is_empty(), |s| {
+                s.child(
+                    Button::new("more")
+                        .accessibility_label(tr(l, "tool_more"))
+                        .ghost()
+                        .min_w(u(66.0))
+                        .h(u(52.0))
+                        .flex_shrink_0()
+                        .rounded(px(9.0))
+                        .child(
+                            v_flex()
+                                .items_center()
+                                .gap(u(4.0))
+                                .child(icon("more", 22.0, p.text))
+                                .child(text(tr(l, "tool_more"), 12.0, p.text)),
+                        )
+                        .dropdown_menu(move |menu, _, _| {
+                            more.iter().fold(menu, |menu, (command, on)| {
+                                menu.menu_with_enable(tr(l, command), tool_action(command), *on)
+                            })
+                        }),
+                )
+            })
             .child(div().flex_1())
             .child(
                 look::field(&self.filter, tr(l, "find"), p)
                     .prefix(icon("filter", 16.0, p.muted))
                     .cleanable(true)
-                    .w(u(230.0)),
+                    .flex_shrink_0()
+                    .w(u(filter)),
             )
     }
 

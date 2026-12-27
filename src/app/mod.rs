@@ -119,6 +119,14 @@ impl Status {
     }
 }
 
+/// Where the keyboard is, as far as the Edit menu cares.
+#[derive(Clone, Copy, PartialEq)]
+enum Keyboard {
+    Text,
+    Cover,
+    Elsewhere,
+}
+
 pub struct App {
     config: Config,
     table: Entity<TableState<List>>,
@@ -150,6 +158,8 @@ pub struct App {
     choosing: bool,
     /// What is being dragged over the window is pictures: they go on the cover, not in the list.
     drag_pictures: bool,
+    keyboard: Keyboard,
+    full_screen: bool,
     dark: bool,
     zoom: f32,
     /// Where the keyboard is when it is on no control: the shortcuts start from here.
@@ -307,6 +317,8 @@ impl App {
             client: Arc::default(),
             choosing: false,
             drag_pictures: false,
+            keyboard: Keyboard::Elsewhere,
+            full_screen: false,
             dark: look::system_dark(cx),
             zoom: 1.0,
             focus,
@@ -343,6 +355,29 @@ impl App {
 
     fn release_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
+    }
+
+    /// Takes note of what the menus depend on and only the window knows.
+    fn look_around(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let around = window.context_stack();
+        let on = |name| around.iter().any(|c| c.contains(name));
+        // An open menu has the keyboard for a moment: what it is about is where the keyboard was.
+        let keyboard = if on("PopupMenu") {
+            self.keyboard
+        } else if on("Input") {
+            Keyboard::Text
+        } else if on(actions::COVER) {
+            Keyboard::Cover
+        } else {
+            Keyboard::Elsewhere
+        };
+        let full_screen = window.is_fullscreen();
+        if (keyboard, full_screen) != (self.keyboard, self.full_screen) {
+            (self.keyboard, self.full_screen) = (keyboard, full_screen);
+            // Not now, while the window is being drawn.
+            let app = cx.entity();
+            cx.defer(move |cx| app.update(cx, |_, cx| cx.notify()));
+        }
     }
 
     /// Makes the menus again when what they depend on has changed.
@@ -572,15 +607,26 @@ impl App {
         list.targets().first().map(|r| r.song.path.clone())
     }
 
-    /// Files from the clipboard, copied in a file manager or written as paths.
+    /// Files from the clipboard, copied in a file manager or written as paths. A picture goes on the picked files.
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.is_some() {
+            return;
+        }
+        if let Some(data) = look::clipboard_picture(cx) {
+            self.cover_data(data, window, cx);
+            return;
+        }
         let mut paths = look::clipboard_files(cx);
         if paths.is_empty() {
             let text = cx.read_from_clipboard().and_then(|c| c.text());
             paths = fsx::pasted_paths(&text.unwrap_or_default());
         }
         paths.retain(|p| p.exists());
-        self.add(paths, window, cx);
+        if look::pictures(&paths) {
+            self.cover_from(&paths[0], window, cx);
+        } else {
+            self.add(paths, window, cx);
+        }
     }
 
     fn add(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {

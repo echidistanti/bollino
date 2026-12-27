@@ -89,12 +89,21 @@ key Escape
 # The panel in a tall window: the fields keep their size and the cover is as wide as they are.
 H=950; xdotool windowsize "$win" $((W + 2 * off)) $((H + 2 * off)); sleep 1; calm; shot 23-tall
 click 600 146; calm; shot 24-tall-no-cover
+# A picture from the clipboard goes on the picked song, and from its cover to another song.
+xclip -selection clipboard -t image/png -i /tmp/front.png; key ctrl+v; sleep 1.5; calm; shot 25-pasted
+click 140 700; key ctrl+c; click 600 174; key ctrl+v; sleep 1.5; calm; shot 26-copied
+for n in 1 2 3; do echo "$n $(ffprobe -v error -show_entries stream=codec_name,width -of csv=p=0 /tmp/Musica/Satie/gymnopedie_$n.mp3 | tr '\n' ' ')"; done > "$out/covers.txt"
+click 140 700; click 114 19; shot 27-menu-edit-cover; key Escape
+click 140 700 3; shot 28-cover-menu; key Escape
+click 600 285; key ctrl+a; sleep 1; calm; shot 29-covers-differ
+key F11; sleep 2; import -window root "$out/29-full-screen.png"; key F11; sleep 1
 H=800; stop
 start dark en_US.UTF-8 /tmp/Musica
 click 600 369; xdotool keydown shift; click 600 425; xdotool keyup shift; calm; shot 30-dark
 key alt+1; sleep 0.5; shot 31-dark-rename; key Escape
 key ctrl+m; sleep 4; shot 32-dark-online; key Escape
 key ctrl+plus; key ctrl+plus; calm; shot 33-dark-zoom
+key ctrl+plus; key ctrl+plus; key ctrl+plus; calm; shot 34-dark-more
 stop
 
 # A big library: how long before it is all there, and how much memory it takes.

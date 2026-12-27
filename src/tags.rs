@@ -668,6 +668,23 @@ pub fn cover(path: &Path) -> Option<(Vec<u8>, String)> {
     Some((p.data().to_vec(), mime))
 }
 
+/// Whether these files have covers that are not the same. Stops as soon as it knows, or when `go_on` says no.
+pub fn covers_differ<'a>(paths: impl IntoIterator<Item = &'a Path>, go_on: impl Fn() -> bool) -> bool {
+    let mut first = None;
+    for path in paths {
+        if !go_on() {
+            return false;
+        }
+        let this = cover(path).map(|(data, _)| data);
+        match &first {
+            None => first = Some(this),
+            Some(first) if *first != this => return true,
+            Some(_) => {}
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -766,6 +783,26 @@ mod tests {
         let mut e = Edit::new(d.file("s.mp3"));
         e.cover = Some(CoverEdit::Front(std::sync::Arc::new(b"no picture".to_vec())));
         assert_eq!(write(&e, &d.store, false).unwrap_err(), Error::BadPicture);
+    }
+
+    #[test]
+    fn tells_covers_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = std::sync::Arc::new(fs::read(data("cover.png")).unwrap());
+        let store = Store(dir.path().join("store"));
+        let files: Vec<PathBuf> = ["a.mp3", "b.mp3", "c.flac"].map(|n| dir.path().join(n)).into();
+        for (from, to) in ["s.mp3", "s.mp3", "s.flac"].iter().zip(&files) {
+            fs::copy(data(from), to).unwrap();
+        }
+        let differ = |n: usize| covers_differ(files[..n].iter().map(PathBuf::as_path), || true);
+        assert!(!differ(3), "none has one");
+        for (n, file) in files.iter().enumerate() {
+            let mut e = Edit::new(file);
+            e.cover = Some(CoverEdit::Front(png.clone()));
+            write(&e, &store, false).unwrap();
+            assert_eq!(differ(3), n < 2, "after {}", n + 1);
+        }
+        assert!(!covers_differ(files.iter().map(PathBuf::as_path), || false));
     }
 
     #[test]
