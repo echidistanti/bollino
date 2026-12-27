@@ -374,7 +374,7 @@ impl App {
         let clear = mixed.then(|| {
             press(
                 look::control(("clear", i), gpui_kit::Role::Button, tr(l, "clear_field"), true, p)
-                    .size(u(20.0))
+                    .size(u(18.0))
                     .flex()
                     .items_center()
                     .justify_center()

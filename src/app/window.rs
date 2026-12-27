@@ -289,7 +289,7 @@ impl App {
             .child(text("Bollino", 13.0, p.muted).flex_shrink_0())
             // The menus take the click for themselves, or it would move the window. macOS has them at the top of the screen.
             .when(!mac, |s| {
-                s.child(div().h(u(28.0)).w(u(440.0)).ml(u(5.0)).child(self.menu.clone()))
+                s.child(div().h(u(28.0)).w(u(380.0)).ml(u(5.0)).child(self.menu.clone()))
             });
         let buttons = h_flex()
             .h_full()

@@ -456,11 +456,11 @@ pub fn opener(id: impl Into<ElementId>, name: impl Into<SharedString>, p: Pal) -
 pub fn field(state: &Entity<InputState>, name: impl Into<SharedString>, p: Pal) -> Input {
     let input = Input::new(state)
         .aria_label(name)
-        .px(u(9.0))
+        .px(u(8.0))
         .py(px(0.0))
         .rounded(px(8.0))
         .bg(p.field)
-        .text_size(u(14.0));
+        .text_size(u(13.5));
     Styled::h(input, u(32.0))
 }
 

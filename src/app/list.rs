@@ -214,16 +214,16 @@ fn numeric(key: &str) -> bool {
 
 fn usual_width(key: &str) -> f32 {
     match key {
-        "_file" => 216.0,
+        "_file" => 208.0,
         "_folder" => 260.0,
-        "title" => 168.0,
-        "artist" => 114.0,
-        "album" => 126.0,
+        "title" => 158.0,
+        "artist" => 110.0,
+        "album" => 120.0,
         "track" => 80.0,
         "discnumber" => 72.0,
-        "_kind" => 62.0,
-        "year" => 66.0,
-        "_length" => 76.0,
+        "_kind" => 66.0,
+        "year" => 70.0,
+        "_length" => 82.0,
         "_bitrate" | "_size" => 90.0,
         _ => 132.0,
     }
@@ -245,7 +245,7 @@ impl TableDelegate for List {
             .find(|k| *k == key)
             .map_or("", |k| tr(self.lang, k));
         let width = self.widths.get(&key).copied().unwrap_or(usual_width(&key) * self.zoom);
-        let side = px(10.0 * self.zoom);
+        let side = px(8.0 * self.zoom);
         let column = Column::new(key.clone(), name)
             .width(px(width))
             .min_width(px(48.0))
@@ -278,7 +278,7 @@ impl TableDelegate for List {
             _ => ("sort", false),
         };
         // The library sorts from its small sign alone. Here the whole header does, up to the edges of its cell.
-        let side = px(10.0 * self.zoom);
+        let side = px(8.0 * self.zoom);
         h_flex()
             .id(("sort", ix))
             .role(Role::Button)
