@@ -86,26 +86,30 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev zsync \
-            xvfb xdotool imagemagick mesa-vulkan-drivers libgl1-mesa-dri libegl1
+            xvfb xfwm4 dbus-x11 xdotool imagemagick mesa-vulkan-drivers libgl1-mesa-dri libegl1
       - run: cargo build --locked --release
       - run: bash packaging/appimage.sh
       - name: The AppImage opens its window
         run: |
           cat > /tmp/open.sh <<'EOF'
-          export BOLLINO_HOME=/tmp/bollino-home APPIMAGE_EXTRACT_AND_RUN=1
+          export BOLLINO_HOME=/tmp/bollino-home APPIMAGE_EXTRACT_AND_RUN=1 XDG_CURRENT_DESKTOP=XFCE LIBGL_ALWAYS_SOFTWARE=1
+          # The window has a transparent edge: without a compositor nothing of it is seen.
+          dbus-launch xfwm4 --compositor=on --vblank=off > /dev/null 2>&1 &
+          sleep 3
           chmod +x dist/*.AppImage
           dist/*.AppImage "$PWD/tests/data" & pid=$!
           for i in $(seq 40); do
             sleep 1
             kill -0 $pid || exit 1
-            xdotool search --onlyvisible --class bollino && break
+            if xdotool search --onlyvisible --class bollino; then break; fi
           done
-          sleep 4
+          sleep 6
           mkdir -p opened
           import -window root opened/appimage.png
           kill -0 $pid && xdotool search --onlyvisible --class bollino
+          test "$(identify -format %k opened/appimage.png)" -gt 100
           EOF
-          xvfb-run -a -s "-screen 0 1280x800x24" bash /tmp/open.sh
+          xvfb-run -a -s "-screen 0 1700x1000x24" bash -e /tmp/open.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
