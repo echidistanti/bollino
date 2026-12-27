@@ -88,6 +88,8 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ("show_all", "Mostra tutte", "Show All"),
     ("undo", "Annulla", "Undo"),
     ("redo", "Ripeti", "Redo"),
+    ("undo_of_tags", "tag di", "tags of"),
+    ("undo_of_names", "nomi di", "names of"),
     ("undo_tags", "Annulla modifica dei tag", "Undo Tag Change"),
     ("undo_names", "Annulla cambio dei nomi", "Undo Rename"),
     ("redo_tags", "Ripeti modifica dei tag", "Redo Tag Change"),
@@ -137,7 +139,6 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ("toolbar_name", "Strumenti", "Tools"),
     ("list_name", "Elenco dei file", "File list"),
     ("sort_by", "Ordina per", "Sort by"),
-    ("no_music", "Nessuna cartella", "No folder"),
     ("empty_title", "Apri una cartella di musica", "Open a folder of music"),
     (
         "empty_body",

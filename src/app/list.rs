@@ -1,7 +1,7 @@
 //! The list of files: what the table shows, in which order, and which rows are picked.
 
 use super::actions::*;
-use crate::look::{Pal, icon, pal, text, u};
+use crate::look::{Pal, chip, icon, pal, text, u};
 use bollino::field::Field;
 use bollino::i18n::{Lang, tr};
 use bollino::scan::natural;
@@ -216,11 +216,14 @@ fn usual_width(key: &str) -> f32 {
     match key {
         "_file" => 216.0,
         "_folder" => 260.0,
-        "title" => 180.0,
-        "track" => 90.0,
-        "discnumber" | "_kind" => 72.0,
-        "year" => 78.0,
-        "_length" => 86.0,
+        "title" => 168.0,
+        "artist" => 114.0,
+        "album" => 126.0,
+        "track" => 80.0,
+        "discnumber" => 72.0,
+        "_kind" => 62.0,
+        "year" => 66.0,
+        "_length" => 76.0,
         "_bitrate" | "_size" => 90.0,
         _ => 132.0,
     }
@@ -304,8 +307,7 @@ impl TableDelegate for List {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(u(12.0))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(u(12.5))
                     .text_color(p.muted)
                     .child(name),
             )
@@ -331,7 +333,7 @@ impl TableDelegate for List {
         let picked = self.picked.contains(&r.id);
         let cell = text(
             self.cell(&r.song, key),
-            13.0,
+            13.5,
             if key == "_kind" && !picked { p.muted } else { p.text },
         )
         // Picked rows are bolder as well as red: the colour alone would not reach everybody.
@@ -398,14 +400,7 @@ fn mark(s: &Song, l: Lang, p: Pal) -> Option<Div> {
     } else {
         return None;
     };
-    Some(
-        h_flex()
-            .flex_shrink_0()
-            .gap(u(4.0))
-            .items_center()
-            .child(icon("warning", 15.0, p.warn))
-            .child(text(word, 12.0, p.warn).font_weight(FontWeight::SEMIBOLD)),
-    )
+    Some(chip(word, p))
 }
 
 impl List {

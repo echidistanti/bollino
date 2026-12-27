@@ -61,7 +61,7 @@ jobs:
           BOLLINO_HOME=/tmp/wayland-home .github/wayland/wayland-drop.sh "$PWD/target/debug/bollino" bollino 700 450
           # A picture let go on the cover becomes the cover of the picked song.
           cp tests/data/s.mp3 /tmp/cover-song.mp3
-          TAG=cover PORT=5901 CLICK="700 146" DRAG=/tmp/front.png BOLLINO_HOME=/tmp/cover-home \
+          TAG=cover PORT=5901 CLICK="700 166" DRAG=/tmp/front.png BOLLINO_HOME=/tmp/cover-home \
             .github/wayland/wayland-drop.sh "$PWD/target/debug/bollino" bollino 140 680 /tmp/cover-song.mp3
           ffprobe -v error -show_entries stream=codec_type,codec_name,width -of csv /tmp/cover-song.mp3 | tee shots/cover-song.txt
           grep -q 'video' shots/cover-song.txt

@@ -111,8 +111,6 @@ struct Load {
 struct Status {
     text: String,
     bad: bool,
-    /// It tells of something that can be undone from there.
-    undo: bool,
     errors: Vec<(PathBuf, Error)>,
 }
 
@@ -121,7 +119,6 @@ impl Status {
         Self {
             text: text.into(),
             bad: false,
-            undo: false,
             errors: Vec::new(),
         }
     }
@@ -153,8 +150,6 @@ pub struct App {
     waiting: Vec<PathBuf>,
     generation: u64,
     next_id: u64,
-    /// The name of what is open, for the title bar.
-    place: Option<String>,
     /// How many jobs the writing thread still has.
     jobs: usize,
     progress: Option<(usize, usize)>,
@@ -320,7 +315,6 @@ impl App {
             waiting: Vec::new(),
             generation: 0,
             next_id: 0,
-            place: None,
             jobs: 0,
             progress: None,
             job: Some(job),
@@ -418,14 +412,10 @@ impl App {
             self.waiting.clear();
             self.with_list(cx, List::clear);
             self.table.update(cx, |t, cx| t.clear_selection(cx));
-            self.place = place_of(&paths);
             self.load_panel(window, cx);
         } else if self.load.is_some() {
             self.waiting.extend(paths);
             return;
-        }
-        if self.place.is_none() {
-            self.place = place_of(&paths);
         }
         self.status = None;
         self.generation += 1;
@@ -738,14 +728,6 @@ fn told(l: Lang, did: Did, report: Report) -> Status {
     Status {
         text,
         bad: report.forgotten || !report.errors.is_empty(),
-        undo: n > 0 && did != Did::Undo,
         errors: report.errors,
     }
-}
-
-/// The name of the folder being opened, for the title bar.
-fn place_of(paths: &[PathBuf]) -> Option<String> {
-    let p = paths.first()?;
-    let dir = if p.is_dir() { p.as_path() } else { p.parent()? };
-    dir.file_name().map(|n| n.to_string_lossy().into_owned())
 }

@@ -383,13 +383,13 @@ impl App {
             let hint = piece.clone();
             press(
                 look::control(("piece", i), gpui_kit::Role::Button, label, true, p)
-                    .h(u(24.0))
-                    .px(u(8.0))
+                    .h(u(26.0))
+                    .px(u(10.0))
                     .flex()
                     .items_center()
-                    .rounded(px(6.0))
-                    .bg(p.hover)
-                    .hover(move |s| s.bg(p.pressed))
+                    .rounded_full()
+                    .bg(p.soft)
+                    .hover(move |s| s.bg(p.soft_hover))
                     .child(text(label, 12.0, p.text)),
                 true,
                 Some(hint.into()),

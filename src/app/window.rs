@@ -6,12 +6,13 @@ use super::dialogs::Dialog;
 use super::{App, Job};
 use crate::assets::MARK;
 use crate::look::{self, Caption, Kind, caption_button, icon, pal, press, text, u};
-use bollino::i18n::{files, tr};
+use bollino::history;
+use bollino::i18n::{Lang, files, tr};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Paste;
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::table::DataTable;
-use gpui_kit::component::{Sizable as _, Size, TitleBar, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, Size, TitleBar, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Action, AnyElement, Context, Decorations, Div, DragMoveEvent, ExternalPaths, FontWeight, MouseButton, Role,
@@ -23,6 +24,16 @@ const SITE: &str = "https://github.com/echidistanti/bollino";
 type Go = fn(&mut App, &mut Window, &mut Context<App>);
 /// A button of the toolbar: its icon, its label, whether it is on, the command it stands for and what it does.
 type Tool = (&'static str, &'static str, bool, &'static str, Go);
+
+/// The size of the names on the toolbar, and how wide a button without its name is.
+const TOOL_TEXT: f32 = 14.5;
+const TOOL_ALONE: f32 = 40.0;
+
+/// What a command does and its keys, for the tooltip of its button.
+fn hint(l: Lang, command: &str) -> Option<SharedString> {
+    let (name, keys) = shortcuts().into_iter().find(|(k, _)| *k == command)?;
+    Some(format!("{} ({keys})", tr(l, name).trim_end_matches('…')).into())
+}
 
 impl Render for App {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -39,15 +50,25 @@ impl Render for App {
             let table = DataTable::new(&self.table)
                 .accessibility_label(tr(l, "list_name"))
                 .bordered(false)
-                .with_size(Size::Size(px(28.0 * self.zoom)));
+                .with_size(Size::Size(px(34.0 * self.zoom)));
             h_flex()
                 .items_stretch()
                 .size_full()
+                .p(u(16.0))
+                .gap(u(12.0))
                 .children(panel)
-                .child(div().flex_1().min_w_0().h_full().bg(p.list).child(table))
+                .child(
+                    look::card(p)
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .p(u(6.0))
+                        .overflow_hidden()
+                        .child(table),
+                )
                 .into_any_element()
         };
-        let foot = self.foot(cx);
+        let foot = self.foot(window, cx);
         let dialog = self.dialog(cx);
         let height = look::line_height(cx);
         let root = div()
@@ -166,7 +187,6 @@ impl Render for App {
 fn tool_action(command: &str) -> Box<dyn Action> {
     match command {
         "open_folder" => Box::new(OpenFolder),
-        "save" => Box::new(Save),
         "rename" => Box::new(Rename),
         "from_name" => Box::new(FromName),
         "replace" => Box::new(Replace),
@@ -214,7 +234,6 @@ impl App {
         self.waiting.clear();
         self.table.update(cx, |t, cx| t.clear_selection(cx));
         self.with_list(cx, |l| l.clear());
-        self.place = None;
         self.status = None;
         self.load_panel(window, cx);
     }
@@ -261,30 +280,17 @@ impl App {
             (Caption::Maximize, "maximize")
         };
         let app = cx.entity().downgrade();
-        let name = self.place.clone().unwrap_or_else(|| tr(l, "no_music").to_string());
-        // In the middle of the window, unless the menus get there.
-        let k = self.zoom;
-        let menus = [
-            "menu_file",
-            "menu_edit",
-            "menu_view",
-            "menu_tag",
-            "menu_convert",
-            "menu_help",
-        ];
-        let menus: f32 = menus
-            .map(|m| look::width_of(tr(l, m), 14.0, window, cx) + 20.0 * k)
-            .iter()
-            .sum();
-        let half = (look::width_of(name.clone(), 13.0, window, cx) * 1.1).min(320.0 * k) / 2.0;
-        let middle = f32::from(window.viewport_size().width) / 2.0 - look::SHADOW / 2.0;
-        let fits = mac || 44.0 * k + menus + half < middle;
         let menu = h_flex()
             .h_full()
-            .gap(u(8.0))
-            .child(img(SharedString::from(MARK)).size(u(18.0)))
-            // The menus take the click for themselves, or it would move the window.
-            .child(div().h(u(28.0)).w(u(440.0)).child(self.menu.clone()));
+            .min_w_0()
+            .pl(u(5.0))
+            .gap(u(7.0))
+            .child(img(SharedString::from(MARK)).size(u(16.0)).flex_shrink_0())
+            .child(text("Bollino", 13.0, p.muted).flex_shrink_0())
+            // The menus take the click for themselves, or it would move the window. macOS has them at the top of the screen.
+            .when(!mac, |s| {
+                s.child(div().h(u(28.0)).w(u(440.0)).ml(u(5.0)).child(self.menu.clone()))
+            });
         let buttons = h_flex()
             .h_full()
             .justify_end()
@@ -324,180 +330,151 @@ impl App {
                 .window_controls(false)
                 .bg(p.title)
                 .border_color(p.title)
-                .h(u(38.0))
+                .h(u(34.0))
                 .child(
                     h_flex()
-                        .relative()
                         .size_full()
                         .justify_between()
-                        .when(fits, |s| {
-                            s.child(
-                                div().absolute().inset_0().flex().items_center().justify_center().child(
-                                    text(name, 13.0, p.text)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .max_w(u(320.0))
-                                        .truncate(),
-                                ),
-                            )
-                        })
-                        .child(if mac {
-                            div().into_any_element()
-                        } else {
-                            menu.into_any_element()
-                        })
+                        .child(menu)
                         .when(ours, |s| s.child(buttons)),
                 ),
         )
     }
 
-    /// The buttons there is no room for, the least used first, and how wide the filter is. `tools` has the name and the
-    /// label of each button, by group.
-    fn squeeze(
-        &self,
-        tools: &[Vec<(&'static str, &'static str)>],
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> (Vec<&'static str>, f32) {
-        const LEAST_USED: [&str; 7] = ["number", "case", "replace", "from-name", "online", "rename", "save"];
-        let k = self.zoom;
+    /// How wide the window is as it is seen.
+    fn room(&self, window: &Window) -> f32 {
         let framed = matches!(window.window_decorations(), Decorations::Client { .. })
             && !window.is_maximized()
             && !window.is_fullscreen();
-        let room = f32::from(window.viewport_size().width) - if framed { look::SHADOW } else { 0.0 };
-        let wide = |label: &'static str| (look::width_of(label, 12.0, window, cx) + 16.0 * k).max(66.0 * k);
-        let needed = |hidden: &[&str], filter: f32| {
-            let mut parts: Vec<f32> = tools
-                .iter()
-                .filter_map(|group| {
-                    let shown: Vec<f32> = group
-                        .iter()
-                        .filter(|(name, _)| !hidden.contains(name))
-                        .map(|(_, label)| wide(label))
-                        .collect();
-                    (!shown.is_empty()).then(|| shown.iter().sum::<f32>() + 2.0 * k * (shown.len() - 1) as f32)
-                })
-                .collect();
-            if !hidden.is_empty() {
-                parts.push(wide(tr(self.lang(), "tool_more")));
-            }
-            parts.iter().sum::<f32>() + 20.0 * k * (parts.len() + 1) as f32 + (24.0 + filter) * k
+        f32::from(window.viewport_size().width) - if framed { look::SHADOW } else { 0.0 }
+    }
+
+    /// Whether the buttons have room for their names, which ones have no room at all, the least used first, and how wide
+    /// the filter is. `tools` has the name and the label of each button.
+    fn squeeze(
+        &self,
+        tools: &[(&'static str, &'static str)],
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> (bool, Vec<&'static str>, f32) {
+        const LEAST_USED: [&str; 6] = ["number", "case", "replace", "from-name", "online", "rename"];
+        const GAP: f32 = 8.0;
+        let k = self.zoom;
+        let room = self.room(window);
+        let named: Vec<f32> = tools
+            .iter()
+            .map(|(_, label)| look::width_of(*label, TOOL_TEXT, window, cx) + 50.0 * k)
+            .collect();
+        let needed = |names: bool, hidden: usize, filter: f32| {
+            let shown = tools.len() - hidden;
+            let buttons = if names {
+                named.iter().sum::<f32>()
+            } else {
+                TOOL_ALONE * k * (shown + usize::from(hidden > 0)) as f32
+            };
+            // The edges, the line after the first button, the filter, and the room between one thing and the next.
+            let between = GAP * (shown + 2 + usize::from(hidden > 0)) as f32;
+            buttons + (32.0 + 9.0 + filter + between) * k + 2.0
         };
-        if needed(&[], 230.0) <= room {
-            return (Vec::new(), 230.0);
+        for (names, filter) in [(true, 190.0), (true, 150.0), (false, 190.0), (false, 150.0)] {
+            if needed(names, 0, filter) <= room {
+                return (names, Vec::new(), filter);
+            }
         }
-        let filter = 150.0;
-        let n = (0..LEAST_USED.len())
-            .find(|n| needed(&LEAST_USED[..*n], filter) <= room)
+        let n = (1..LEAST_USED.len())
+            .find(|n| needed(false, *n, 150.0) <= room)
             .unwrap_or(LEAST_USED.len());
-        (LEAST_USED[..n].to_vec(), filter)
+        (false, LEAST_USED[..n].to_vec(), 150.0)
     }
 
     fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let l = self.lang();
         let p = pal(cx);
         let any = !self.list(cx).rows.is_empty();
-        let some = !self.list(cx).picked.is_empty();
-        let groups: [&[Tool]; 3] = [
-            &[
-                ("open", "tool_open", true, "open_folder", |a, w, cx| {
-                    a.choose(true, w, cx)
-                }),
-                ("save", "save", some, "save", |a, w, cx| a.commit(w, cx)),
-            ],
-            &[
-                ("rename", "tool_rename", any, "rename", |a, w, cx| {
-                    a.open_batch(Op::Rename, w, cx)
-                }),
-                ("from-name", "tool_from_name", any, "from_name", |a, w, cx| {
-                    a.open_batch(Op::FromName, w, cx)
-                }),
-                ("replace", "tool_replace", any, "replace", |a, w, cx| {
-                    a.open_batch(Op::Replace, w, cx)
-                }),
-                ("case", "tool_case", any, "case", |a, w, cx| {
-                    a.open_batch(Op::Case, w, cx)
-                }),
-                ("number", "tool_number", any, "number", |a, w, cx| {
-                    a.open_batch(Op::Number, w, cx)
-                }),
-            ],
-            &[("online", "tool_online", any, "online", |a, w, cx| a.open_online(w, cx))],
+        let tools: [Tool; 7] = [
+            ("open", "tool_open", true, "open_folder", |a, w, cx| {
+                a.choose(true, w, cx)
+            }),
+            ("rename", "tool_rename", any, "rename", |a, w, cx| {
+                a.open_batch(Op::Rename, w, cx)
+            }),
+            ("from-name", "tool_from_name", any, "from_name", |a, w, cx| {
+                a.open_batch(Op::FromName, w, cx)
+            }),
+            ("replace", "tool_replace", any, "replace", |a, w, cx| {
+                a.open_batch(Op::Replace, w, cx)
+            }),
+            ("case", "tool_case", any, "case", |a, w, cx| {
+                a.open_batch(Op::Case, w, cx)
+            }),
+            ("number", "tool_number", any, "number", |a, w, cx| {
+                a.open_batch(Op::Number, w, cx)
+            }),
+            ("online", "tool_online", any, "online", |a, w, cx| a.open_online(w, cx)),
         ];
-        let tools: [Vec<(&'static str, &'static str)>; 3] =
-            groups.map(|g| g.iter().map(|t| (t.0, tr(l, t.1))).collect());
-        let (hidden, filter) = self.squeeze(&tools, window, cx);
-        let more: Vec<(&'static str, bool)> = groups
-            .iter()
-            .flat_map(|g| g.iter())
-            .filter(|t| hidden.contains(&t.0))
-            .map(|t| (t.3, t.2))
-            .collect();
-        let keys = shortcuts();
-        let shown = groups.into_iter().filter(|g| g.iter().any(|t| !hidden.contains(&t.0)));
-        let groups: Vec<Div> =
-            shown
-                .map(|group| {
-                    h_flex()
+        let (names, hidden, filter) = self.squeeze(&tools.map(|t| (t.0, tr(l, t.1))), window, cx);
+        let (out, shown): (Vec<Tool>, Vec<Tool>) = tools.into_iter().partition(|t| hidden.contains(&t.0));
+        let more: Vec<(&'static str, bool)> = out.iter().map(|t| (t.3, t.2)).collect();
+        let mut buttons: Vec<AnyElement> = shown
+            .into_iter()
+            .map(|(name, label, on, command, go)| {
+                let label = tr(l, label);
+                press(
+                    look::control(name, Role::Button, label, on, p)
+                        .flex()
                         .flex_shrink_0()
-                        .gap(u(2.0))
-                        .children(group.iter().filter(|t| !hidden.contains(&t.0)).map(
-                            |(name, label, on, command, go)| {
-                                let (label, on, go) = (tr(l, label), *on, *go);
-                                let hint = keys.iter().find(|(k, _)| k == command).map(|(k, keys)| {
-                                    SharedString::from(format!("{} ({keys})", tr(l, k).trim_end_matches('…')))
-                                });
-                                press(
-                                    look::control(*name, Role::Button, label, on, p)
-                                        .min_w(u(66.0))
-                                        .h(u(52.0))
-                                        .px(u(7.0))
-                                        .flex()
-                                        .flex_col()
-                                        .items_center()
-                                        .justify_center()
-                                        .gap(u(4.0))
-                                        .rounded(px(9.0))
-                                        .when(on, |s| s.hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed)))
-                                        .child(icon(name, 22.0, p.text))
-                                        .child(text(label, 12.0, p.text).whitespace_nowrap()),
-                                    on,
-                                    hint,
-                                    cx.listener(move |app, _, window, cx| go(app, window, cx)),
-                                )
-                            },
-                        ))
-                })
-                .collect();
+                        .items_center()
+                        .justify_center()
+                        .gap(u(7.0))
+                        .h(u(34.0))
+                        .rounded_full()
+                        .bg(p.soft)
+                        .when(on, |s| {
+                            s.hover(move |s| s.bg(p.soft_hover)).active(move |s| s.bg(p.pressed))
+                        })
+                        .child(icon(name, 18.0, p.text))
+                        .map(|s| {
+                            if names {
+                                s.pl(u(11.0))
+                                    .pr(u(14.0))
+                                    .child(text(label, TOOL_TEXT, p.text).whitespace_nowrap())
+                            } else {
+                                s.w(u(TOOL_ALONE))
+                            }
+                        }),
+                    on,
+                    // Without its name on it, a button has to tell it.
+                    hint(l, command).or((!names).then(|| label.into())),
+                    cx.listener(move |app, _, window, cx| go(app, window, cx)),
+                )
+            })
+            .collect();
+        let line = div().flex_shrink_0().w(px(1.0)).h(u(22.0)).mx(u(4.0)).bg(p.line);
+        buttons.insert(1, line.into_any_element());
         h_flex()
             .id("toolbar")
             .role(Role::Toolbar)
             .aria_label(tr(l, "toolbar_name"))
             .flex_shrink_0()
             .w_full()
-            .h(u(66.0))
-            .pl(u(10.0))
-            .pr(u(14.0))
-            .gap(u(20.0))
+            .h(u(58.0))
+            .px(u(16.0))
+            .gap(u(8.0))
             .items_center()
+            .bg(p.panel)
             .border_b_1()
             .border_color(p.line)
-            .children(groups)
+            .children(buttons)
             .when(!more.is_empty(), |s| {
                 s.child(
                     Button::new("more")
                         .accessibility_label(tr(l, "tool_more"))
+                        .tooltip(tr(l, "tool_more"))
                         .ghost()
-                        .min_w(u(66.0))
-                        .h(u(52.0))
+                        .w(u(TOOL_ALONE))
+                        .h(u(34.0))
                         .flex_shrink_0()
-                        .rounded(px(9.0))
-                        .child(
-                            v_flex()
-                                .items_center()
-                                .gap(u(4.0))
-                                .child(icon("more", 22.0, p.text))
-                                .child(text(tr(l, "tool_more"), 12.0, p.text)),
-                        )
+                        .child(icon("more", 18.0, p.text))
                         .dropdown_menu(move |menu, _, _| {
                             more.iter().fold(menu, |menu, (command, on)| {
                                 menu.menu_with_enable(tr(l, command), tool_action(command), *on)
@@ -525,9 +502,10 @@ impl App {
         } else {
             hint
         };
-        v_flex()
+        let card = look::card(p)
             .size_full()
-            .bg(p.list)
+            .flex()
+            .flex_col()
             .items_center()
             .justify_center()
             .gap(u(8.0))
@@ -540,23 +518,42 @@ impl App {
                 true,
                 None,
                 cx.listener(|app, _, window, cx| app.choose(true, window, cx)),
-            ))
-            .into_any_element()
+            ));
+        div().size_full().p(u(16.0)).child(card).into_any_element()
     }
 
-    /// What is going on or has just been done, and how much is on show.
-    fn foot(&self, cx: &mut Context<Self>) -> Div {
+    /// Undo, what is going on or has just been done, how much is picked, and Save.
+    fn foot(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let l = self.lang();
         let p = pal(cx);
         let line = h_flex()
             .flex_shrink_0()
             .w_full()
-            .h(u(32.0))
-            .px(u(14.0))
-            .gap(u(10.0))
+            .h(u(62.0))
+            .px(u(16.0))
+            .gap(u(12.0))
             .items_center()
+            .bg(p.panel)
             .border_t_1()
             .border_color(p.line);
+        let undo = match self.undo {
+            // In a narrow window the tooltip tells the rest.
+            Some((kind, n)) if self.room(window) >= 1100.0 * self.zoom => {
+                let what = match kind {
+                    history::Kind::Tags => tr(l, "undo_of_tags"),
+                    history::Kind::Names => tr(l, "undo_of_names"),
+                };
+                format!("{}: {what} {}", tr(l, "undo"), files(l, n))
+            }
+            _ => tr(l, "undo").to_string(),
+        };
+        let can_undo = self.undo.is_some();
+        let undo = press(
+            look::button("undo", undo, Kind::Soft, can_undo, p),
+            can_undo,
+            Some(undo_label(l, self.undo.map(|u| u.0)).into()),
+            cx.listener(|app, _, window, cx| app.go_back(window, cx)),
+        );
         let work = match (&self.load, self.progress) {
             (Some(load), _) => Some(("reading", load.read, load.total)),
             (None, Some((n, total))) => Some(("writing", n, total)),
@@ -564,39 +561,29 @@ impl App {
             _ => None,
         };
         let left: Vec<AnyElement> = if let Some((key, n, total)) = work {
-            let mut out = vec![text(format!("{}…", tr(l, key)), 12.0, p.muted).into_any_element()];
+            let mut out = vec![text(format!("{}…", tr(l, key)), 13.0, p.muted).into_any_element()];
             if total > 0 {
                 out.push(look::bar(n as f32 / total as f32, p).into_any_element());
-                out.push(text(format!("{n} {} {total}", tr(l, "of")), 12.0, p.muted).into_any_element());
+                out.push(text(format!("{n} {} {total}", tr(l, "of")), 13.0, p.muted).into_any_element());
             }
             out
         } else if let Some(s) = &self.status {
             let said = if s.bad {
-                look::warning(s.text.clone(), 12.0, p)
+                look::warning(s.text.clone(), 13.0, p)
             } else {
                 h_flex()
                     .gap(u(6.0))
                     .child(icon("done", 15.0, p.muted))
-                    .child(text(s.text.clone(), 12.0, p.muted))
+                    .child(text(s.text.clone(), 13.0, p.muted))
             };
             let said = said.id("status").role(Role::Status).min_w_0().overflow_hidden();
             let mut out = vec![said.into_any_element()];
-            let link =
-                |id: &'static str, key: &'static str| look::button(id, tr(l, key), Kind::Ghost, true, p).h(u(24.0));
             if s.errors.len() > 1 {
                 out.push(press(
-                    link("details", "details"),
+                    look::button("details", tr(l, "details"), Kind::Ghost, true, p),
                     true,
                     None,
                     cx.listener(|app, _, window, cx| app.show_if_free(Dialog::Errors, window, cx)),
-                ));
-            }
-            if s.undo && self.undo.is_some() {
-                out.push(press(
-                    link("undo", "undo"),
-                    true,
-                    Some(undo_label(l, self.undo.map(|u| u.0)).into()),
-                    cx.listener(|app, _, window, cx| app.go_back(window, cx)),
                 ));
             }
             out
@@ -616,20 +603,34 @@ impl App {
                 .map(|r| r.song.duration)
                 .sum();
             format!(
-                "{picked} {} {} {}, {} {} {}",
+                "{picked} {} {} · {}",
                 tr(l, "of"),
                 files(l, list.shown.len()),
-                tr(l, "selected"),
-                super::list::clock(time),
-                tr(l, "of"),
-                super::list::clock(total)
+                super::list::clock(time)
             )
         } else {
-            format!("{}, {}", files(l, list.shown.len()), super::list::clock(total))
+            format!("{} · {}", files(l, list.shown.len()), super::list::clock(total))
         };
-        line.children(left)
+        let some = picked > 0;
+        let save = if some {
+            format!("{} {}", tr(l, "save"), files(l, picked))
+        } else {
+            tr(l, "save").to_string()
+        };
+        let save = press(
+            look::button("save", save, Kind::Primary, some, p)
+                .h(u(38.0))
+                .px(u(18.0))
+                .text_size(u(16.0)),
+            some,
+            hint(l, "save"),
+            cx.listener(|app, _, window, cx| app.commit(window, cx)),
+        );
+        line.child(undo)
+            .children(left)
             .child(div().flex_1())
-            .child(text(count, 12.0, p.muted).flex_shrink_0().whitespace_nowrap())
+            .child(text(count, 13.0, p.muted).flex_shrink_0().whitespace_nowrap())
+            .child(save)
             // A press here is not a grab of anything under it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     }

@@ -181,11 +181,11 @@ impl App {
             .child(
                 panel
                     .key_context(DIALOG)
-                    .rounded(px(12.0))
+                    .rounded(px(14.0))
                     .overflow_hidden()
                     .border_1()
                     .border_color(p.line)
-                    .bg(p.bg)
+                    .bg(p.list)
                     .shadow_lg()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .focus_trap("dialog", &self.dialog_focus),

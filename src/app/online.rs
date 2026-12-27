@@ -418,7 +418,7 @@ impl App {
                 .border_b_1()
                 .border_color(p.line)
                 .when(on, |s| s.bg(p.dim))
-                .when(!on, |s| s.hover(move |s| s.bg(p.panel)))
+                .when(!on, |s| s.hover(move |s| s.bg(p.hover.opacity(0.5))))
                 .child(
                     text(r.title.clone(), 13.0, p.text)
                         .truncate()

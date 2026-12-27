@@ -153,7 +153,9 @@ impl App {
         for ((f, input), value) in Field::ALL.into_iter().zip(&self.panel.inputs).zip(&common) {
             let hint = match (value, f) {
                 (Some(_), _) => "",
-                (None, Field::Year | Field::Track | Field::Disc) => tr(l, "mixed_short"),
+                (None, Field::Genre | Field::Composer | Field::Year | Field::Track | Field::Disc) => {
+                    tr(l, "mixed_short")
+                }
                 _ => tr(l, "mixed"),
             };
             let value = value.clone().unwrap_or_default();
@@ -325,39 +327,36 @@ impl App {
             1 => format!("{} {}", files(l, 1), tr(l, "selected_one")),
             n => format!("{} {}", files(l, n), tr(l, "selected")),
         };
-        let wide = [
-            Field::Title,
-            Field::Artist,
-            Field::Album,
-            Field::AlbumArtist,
-            Field::Genre,
-            Field::Composer,
-            Field::Comment,
-        ];
-        let narrow = [Field::Year, Field::Track, Field::Disc];
+        let wide = [Field::Title, Field::Artist, Field::Album, Field::AlbumArtist];
         let wide: Vec<Div> = wide.into_iter().map(|f| self.panel_field(f, cx)).collect();
-        let narrow: Vec<Div> = narrow
-            .into_iter()
-            .map(|f| self.panel_field(f, cx).flex_1().min_w_0())
-            .collect();
-        v_flex()
+        let mut side_by_side = |fields: &[Field]| {
+            let fields: Vec<Div> = fields
+                .iter()
+                .map(|f| self.panel_field(*f, cx).flex_1().min_w_0())
+                .collect();
+            h_flex().flex_shrink_0().gap(u(8.0)).children(fields)
+        };
+        let two = side_by_side(&[Field::Genre, Field::Composer]);
+        let three = side_by_side(&[Field::Year, Field::Track, Field::Disc]);
+        let comment = self.panel_field(Field::Comment, cx);
+        look::card(p)
             .id("tag-panel")
-            .w(u(292.0))
+            .w(u(306.0))
             .h_full()
             .flex_shrink_0()
-            .bg(p.panel)
-            .border_r_1()
-            .border_color(p.line)
+            .overflow_hidden()
             .child(
                 v_flex()
                     .size_full()
                     .px(u(14.0))
                     .py(u(12.0))
                     .gap(u(8.0))
-                    .child(text(title, 13.0, p.text).font_weight(FontWeight::SEMIBOLD))
+                    .child(text(title, 16.0, p.text).font_weight(FontWeight::MEDIUM))
                     .when(n > 0, |s| {
                         s.children(wide)
-                            .child(h_flex().flex_shrink_0().gap(u(8.0)).children(narrow))
+                            .child(two)
+                            .child(three)
+                            .child(comment)
                             .child(self.cover_box(cx))
                     })
                     .overflow_y_scrollbar(),
@@ -380,7 +379,7 @@ impl App {
                     .items_center()
                     .justify_center()
                     .rounded(px(5.0))
-                    .hover(move |s| s.bg(p.hover))
+                    .hover(move |s| s.bg(p.pressed))
                     .child(icon("close", 14.0, p.muted)),
                 true,
                 Some(tr(l, "clear_field").into()),
@@ -400,7 +399,7 @@ impl App {
     fn cover_box(&self, cx: &mut Context<Self>) -> Div {
         let l = self.lang();
         let p = pal(cx);
-        let round = px(7.0);
+        let round = px(9.0);
         let sign = |name, words| {
             v_flex()
                 .size_full()
@@ -478,7 +477,7 @@ impl App {
             })
             .relative()
             .w_full()
-            .h(u(263.0))
+            .h(u(276.0))
             .flex_shrink_0()
             .child(view)
             .when(dragged, |s| {
@@ -528,8 +527,8 @@ impl App {
             .child(
                 h_flex()
                     .justify_between()
-                    .child(text(tr(l, "cover"), 12.0, p.muted))
-                    .child(text(about, 12.0, p.muted)),
+                    .child(text(tr(l, "cover"), 12.5, p.muted))
+                    .child(text(about, 12.5, p.muted)),
             )
             .child(well)
             .child(
@@ -613,7 +612,7 @@ fn image_of(data: Vec<u8>, mime: &str) -> Option<Image> {
 /// The picture ready to be drawn, small. Takes a while with a big one: not for the thread of the window.
 pub(super) fn shown(data: &[u8]) -> Option<Arc<RenderImage>> {
     // Twice as wide as the panel at 200%, for the screens with small pixels.
-    let mut picture = bollino::picture::preview(data, 1052)?;
+    let mut picture = bollino::picture::preview(data, 1104)?;
     // GPUI wants blue first.
     for pixel in picture.pixels_mut() {
         pixel.0.swap(0, 2);

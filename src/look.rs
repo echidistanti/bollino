@@ -24,10 +24,14 @@ const REM: f32 = 16.0;
 pub struct Pal {
     pub bg: Hsla,
     pub panel: Hsla,
+    /// The cards that stand on the window, and the lists in them.
     pub list: Hsla,
     pub field: Hsla,
     /// The outline of what one can write in or press.
     pub edge: Hsla,
+    /// Behind a button that is not the main one, and the same under the pointer.
+    pub soft: Hsla,
+    pub soft_hover: Hsla,
     /// Between one part of the window and the next.
     pub line: Hsla,
     pub text: Hsla,
@@ -54,15 +58,17 @@ fn palette(dark: bool) -> Pal {
         Pal {
             bg: c(0x1a1c1e),
             panel: c(0x222527),
-            list: c(0x1a1c1e),
+            list: c(0x2a2d30),
             field: c(0x34383b),
             edge: c(0x767b80),
-            line: c(0x33373a),
+            soft: c(0x34383b),
+            soft_hover: c(0x42474c),
+            line: c(0x3b4044),
             text: c(0xe8eaec),
             muted: c(0x9ba1a7),
             title: c(0x0f1011),
-            hover: c(0x303437),
-            pressed: c(0x42474c),
+            hover: c(0x34383b),
+            pressed: c(0x4c5258),
             accent: c(0xf2a0a4),
             dim: c(0x4a2327),
             warn: c(0xe3a63c),
@@ -76,6 +82,8 @@ fn palette(dark: bool) -> Pal {
             list: c(0xffffff),
             field: c(0xffffff),
             edge: c(0x868b90),
+            soft: c(0xe1e4e6),
+            soft_hover: c(0xd3d7da),
             line: c(0xdadde0),
             text: c(0x1c1e20),
             muted: c(0x555b61),
@@ -119,8 +127,8 @@ pub fn apply(dark: bool, zoom: f32, cx: &mut App) {
     Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
     Theme::update(cx, |t| {
         t.font_size = px(REM * zoom);
-        t.radius = px(7.0);
-        t.radius_lg = px(12.0);
+        t.radius = px(8.0);
+        t.radius_lg = px(14.0);
         t.shadow = true;
         t.background = p.bg;
         t.foreground = p.text;
@@ -150,10 +158,10 @@ pub fn apply(dark: bool, zoom: f32, cx: &mut App) {
         t.button_secondary_active = p.pressed;
         t.button_secondary_foreground = p.text;
         t.table = p.list;
-        t.table_head = p.panel;
+        t.table_head = p.list;
         t.table_head_foreground = p.muted;
         t.table_even = p.list;
-        t.table_hover = p.panel;
+        t.table_hover = p.hover.opacity(0.5);
         t.table_active = p.dim;
         t.table_active_border = p.dim;
         t.table_row_border = p.line;
@@ -361,6 +369,7 @@ pub enum Kind {
     Ghost,
 }
 
+/// A capsule with a word in it.
 pub fn button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -370,26 +379,23 @@ pub fn button(
 ) -> Stateful<Div> {
     let label: SharedString = label.into();
     let clear = p.field.opacity(0.0);
-    let (ink, bg, hover, edge) = match kind {
-        Kind::Primary => (white(), p.fill, p.fill_hover, p.fill),
-        Kind::Soft => (p.text, p.field, p.hover, p.edge),
-        Kind::Ghost => (p.accent, clear, p.hover, clear),
+    let (ink, bg, hover) = match kind {
+        Kind::Primary => (white(), p.fill, p.fill_hover),
+        Kind::Soft => (p.text, p.soft, p.soft_hover),
+        Kind::Ghost => (p.accent, clear, p.hover),
     };
     control(id, Role::Button, label.clone(), enabled, p)
         .flex_shrink_0()
         .flex()
         .items_center()
         .justify_center()
-        .h(u(28.0))
-        .px(u(if kind == Kind::Ghost { 6.0 } else { 12.0 }))
-        .rounded(px(7.0))
-        .border_1()
-        .border_color(edge)
+        .h(u(34.0))
+        .px(u(if kind == Kind::Ghost { 8.0 } else { 15.0 }))
+        .rounded_full()
         .bg(bg)
-        .text_size(u(13.0))
+        .text_size(u(14.0))
         .text_color(ink)
         .whitespace_nowrap()
-        .when(kind != Kind::Soft, |s| s.font_weight(gpui_kit::FontWeight::SEMIBOLD))
         .when(enabled, |s| {
             s.hover(move |s| s.bg(hover)).active(move |s| s.bg(hover.opacity(0.8)))
         })
@@ -419,12 +425,28 @@ pub fn warning(s: impl Into<SharedString>, size: f32, p: Pal) -> Div {
         .child(text(s, size, p.warn).font_weight(gpui_kit::FontWeight::SEMIBOLD))
 }
 
+/// A short word on a wash of amber: what is wrong with a file.
+pub fn chip(s: impl Into<SharedString>, p: Pal) -> Div {
+    text(s, 12.0, p.warn)
+        .flex_shrink_0()
+        .px(u(9.0))
+        .py(u(2.0))
+        .rounded_full()
+        .bg(p.warn.opacity(0.14))
+        .whitespace_nowrap()
+}
+
+/// What the parts of the window stand on.
+pub fn card(p: Pal) -> Div {
+    div().rounded(px(12.0)).border_1().border_color(p.line).bg(p.list)
+}
+
 /// A button that opens a list to choose from. The caller adds the text and the list.
 pub fn opener(id: impl Into<ElementId>, name: impl Into<SharedString>, p: Pal) -> Button {
     Button::new(id)
         .accessibility_label(name)
         .secondary()
-        .h(u(28.0))
+        .h(u(32.0))
         .border_1()
         .border_color(p.edge)
         .dropdown_caret(true)
@@ -434,12 +456,12 @@ pub fn opener(id: impl Into<ElementId>, name: impl Into<SharedString>, p: Pal) -
 pub fn field(state: &Entity<InputState>, name: impl Into<SharedString>, p: Pal) -> Input {
     let input = Input::new(state)
         .aria_label(name)
-        .px(u(8.0))
+        .px(u(9.0))
         .py(px(0.0))
-        .rounded(px(7.0))
+        .rounded(px(8.0))
         .bg(p.field)
-        .text_size(u(13.0));
-    Styled::h(input, u(28.0))
+        .text_size(u(14.0));
+    Styled::h(input, u(32.0))
 }
 
 /// A name above a control.
@@ -447,7 +469,7 @@ pub fn labelled(label: impl Into<SharedString>, control: impl IntoElement, p: Pa
     v_flex()
         .w_full()
         .gap(u(3.0))
-        .child(text(label, 12.0, p.muted))
+        .child(text(label, 12.5, p.muted))
         .child(control)
 }
 
@@ -488,12 +510,12 @@ pub fn segmented(
 ) -> Div {
     let on_pick = Rc::new(on_pick);
     h_flex()
-        .h(u(30.0))
+        .h(u(34.0))
         .p(px(2.0))
-        .rounded(px(8.0))
+        .rounded_full()
         .border_1()
-        .border_color(p.edge)
-        .bg(p.field)
+        .border_color(p.line)
+        .bg(p.soft)
         .children(labels.iter().enumerate().map(|(n, label)| {
             let on = n == selected;
             let pick = on_pick.clone();
@@ -503,11 +525,13 @@ pub fn segmented(
                 .items_center()
                 .h_full()
                 .px(u(12.0))
-                .rounded(px(6.0))
-                .text_size(u(13.0))
-                .text_color(p.text)
+                .rounded_full()
+                .border_1()
+                .border_color(if on { p.accent } else { p.accent.opacity(0.0) })
+                .text_size(u(13.5))
+                .text_color(if on { p.accent } else { p.text })
                 .when(on, |s| s.bg(p.dim).font_weight(gpui_kit::FontWeight::SEMIBOLD))
-                .when(!on, |s| s.hover(move |s| s.bg(p.hover)))
+                .when(!on, |s| s.hover(move |s| s.bg(p.soft_hover)))
                 .on_click(move |_, window, cx| pick(n, window, cx))
                 .child(*label)
         }))
