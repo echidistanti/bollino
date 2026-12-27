@@ -22,7 +22,7 @@ Download from the **[latest release](https://github.com/echidistanti/bollino/rel
 **macOS without the *Open Anyway* step.** A file downloaded with `curl` in Terminal is not marked as coming from the internet, so macOS opens the app without asking. Put the version you want in `v` (it is in the release title) and run:
 
 ```sh
-v=0.2.0
+v=0.2.1
 curl -LO "https://github.com/echidistanti/bollino/releases/download/v$v/Bollino-$v-macos-arm64.zip"
 ditto -x -k "Bollino-$v-macos-arm64.zip" /Applications
 ```
