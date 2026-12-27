@@ -85,7 +85,7 @@ jobs:
       - name: System libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev zsync
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev zsync patchelf
       - run: cargo build --locked --release
       - run: bash packaging/appimage.sh
       - uses: actions/upload-artifact@v4
