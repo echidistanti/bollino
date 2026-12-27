@@ -6,6 +6,7 @@ use super::{App, Job};
 use crate::assets::MARK;
 use crate::look::{self, Kind, Pal, checkbox, icon, labelled, pal, press, segmented, text, u};
 use bollino::i18n::{Lang, tr};
+use bollino::musicbrainz::Source;
 use bollino::tags::{Edit, SEPARATOR, extended, key_from_name, known_keys};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -93,6 +94,8 @@ impl App {
 
     pub(super) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialog.take().is_some() {
+            // Whoever is still asking a busy service can stop.
+            self.finder.turn();
             self.release_focus(window, cx);
             cx.notify();
         }
@@ -254,10 +257,31 @@ impl App {
                 .ok();
             },
         );
+        let app = cx.entity().downgrade();
+        let source = segmented(
+            "source",
+            &Source::ALL.map(Source::name),
+            Source::ALL.iter().position(|s| *s == self.config.source).unwrap_or(0),
+            p,
+            move |n, _, cx| {
+                app.update(cx, |app, cx| {
+                    app.config.source = Source::ALL[n];
+                    app.config.save();
+                    cx.notify();
+                })
+                .ok();
+            },
+        );
         let body = v_flex()
             .px(u(20.0))
             .gap(u(16.0))
             .child(labelled(tr(l, "language"), h_flex().child(choice), p))
+            .child(
+                v_flex()
+                    .gap(u(5.0))
+                    .child(labelled(tr(l, "source"), h_flex().child(source), p))
+                    .child(text(tr(l, "source_help"), 12.0, p.muted)),
+            )
             .child(
                 v_flex()
                     .gap(u(2.0))

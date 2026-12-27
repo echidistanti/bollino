@@ -1,4 +1,4 @@
-//! "Search online": the releases MusicBrainz knows on the left, and on the right which track each file is.
+//! "Search online": the releases the chosen service knows on the left, and on the right which track each file is.
 
 use super::dialogs::Dialog;
 use super::list::clock;
@@ -7,17 +7,20 @@ use super::{App, Job, Msg};
 use crate::look::{self, Kind, Pal, checkbox, labelled, pal, press, text, u};
 use bollino::field::{Field, Values};
 use bollino::i18n::{files, tr};
-use bollino::musicbrainz::{Album, Clue, NetError, Release, Track, pair};
+use bollino::musicbrainz::{Album, Clue, NetError, Release, Source, Track, pair};
 use bollino::tags::{CoverEdit, Edit};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Div, Entity, FontWeight, ObjectFit, RenderImage, Role, Window, div, img, px};
+use gpui_kit::{
+    AnyElement, Context, Div, Entity, FontWeight, ObjectFit, RenderImage, Role, SharedString, Window, div, img, px,
+};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 /// The fields a release can give, in the order of the check boxes.
 const GIVEN: [Field; 8] = [
@@ -95,10 +98,45 @@ pub struct Finder {
     want: [bool; GIVEN.len()],
     want_cover: bool,
     /// Late answers to questions already left behind are thrown away.
+    generation: Arc<AtomicU64>,
+    /// The service is busy, and is about to be asked again.
+    waiting: bool,
+    source: Source,
+}
+
+/// A question that was asked, and what is needed to know whether its answer is still wanted.
+struct Question {
     generation: u64,
+    now: Arc<AtomicU64>,
+    msg: async_channel::Sender<Msg>,
+}
+
+impl Question {
+    /// Tells the window that the service is busy and lets the time pass. `false` when nobody waits for the answer.
+    fn wait(&self, time: Duration) -> bool {
+        let _ = self.msg.send_blocking(Msg::Waiting(self.generation));
+        let until = Instant::now() + time;
+        while self.now.load(Ordering::Relaxed) == self.generation {
+            if Instant::now() >= until {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        false
+    }
 }
 
 impl Finder {
+    /// Leaves behind what was asked before, and gives the number of what comes next.
+    pub(super) fn turn(&mut self) -> u64 {
+        self.waiting = false;
+        self.generation.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    fn is_now(&self, generation: u64) -> bool {
+        self.generation.load(Ordering::Relaxed) == generation
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<App>) -> Self {
         Self {
             artist: cx.new(|cx| InputState::new(window, cx)),
@@ -112,7 +150,9 @@ impl Finder {
             pairs: Vec::new(),
             want: [true; GIVEN.len()],
             want_cover: true,
-            generation: 0,
+            generation: Arc::default(),
+            waiting: false,
+            source: Source::default(),
         }
     }
 }
@@ -164,7 +204,8 @@ impl App {
         f.results = Results::Idle;
         f.picked = None;
         f.chosen = Chosen::None;
-        f.generation += 1;
+        f.source = self.config.source;
+        f.turn();
         let asked = !album.is_empty() && !artist.is_empty();
         f.artist.update(cx, |i, cx| i.set_value(artist, window, cx));
         f.album.update(cx, |i, cx| i.set_value(album, window, cx));
@@ -184,16 +225,28 @@ impl App {
         }
         self.set_front(Front::None, cx);
         let f = &mut self.finder;
-        f.generation += 1;
+        let generation = f.turn();
         f.results = Results::Asking;
         f.picked = None;
         f.chosen = Chosen::None;
-        let (generation, client, msg) = (f.generation, self.client.clone(), self.msg.clone());
+        let (source, now) = (f.source, f.generation.clone());
+        let (client, msg) = (self.client.clone(), self.msg.clone());
         std::thread::spawn(move || {
-            let found = client.search(&artist, &album);
+            let question = Question {
+                generation,
+                now,
+                msg: msg.clone(),
+            };
+            let found = client.search(source, &artist, &album, &|time| question.wait(time));
             let _ = msg.send_blocking(Msg::Releases { generation, found });
         });
         cx.notify();
+    }
+
+    pub(super) fn on_waiting(&mut self, generation: u64) {
+        if self.finder.is_now(generation) {
+            self.finder.waiting = true;
+        }
     }
 
     pub(super) fn on_releases(
@@ -203,7 +256,7 @@ impl App {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if generation != self.finder.generation {
+        if !self.finder.is_now(generation) {
             return;
         }
         match found {
@@ -226,23 +279,29 @@ impl App {
             return;
         };
         let Some(r) = all.get(n) else { return };
-        let id = r.id.clone();
+        let release = r.clone();
         self.set_front(Front::Asking, cx);
         let f = &mut self.finder;
-        f.generation += 1;
+        let generation = f.turn();
         f.picked = Some(n);
         f.chosen = Chosen::Asking;
         f.pairs.fill(None);
-        let (generation, client, msg) = (f.generation, self.client.clone(), self.msg.clone());
+        let (source, now) = (f.source, f.generation.clone());
+        let (client, msg) = (self.client.clone(), self.msg.clone());
         std::thread::spawn({
-            let (client, msg, id) = (client.clone(), msg.clone(), id.clone());
+            let (client, msg, id) = (client.clone(), msg.clone(), release.id.clone());
             move || {
-                let album = client.album(&id);
+                let question = Question {
+                    generation,
+                    now,
+                    msg: msg.clone(),
+                };
+                let album = client.album(source, &id, &|time| question.wait(time));
                 let _ = msg.send_blocking(Msg::Album { generation, album });
             }
         });
         std::thread::spawn(move || {
-            let cover = client.cover(&id).map(|data| {
+            let cover = client.cover(&release).map(|data| {
                 let image = shown(&data);
                 (data, image)
             });
@@ -253,7 +312,7 @@ impl App {
 
     pub(super) fn on_album(&mut self, generation: u64, album: Result<Album, NetError>) {
         let f = &mut self.finder;
-        if generation != f.generation {
+        if !f.is_now(generation) {
             return;
         }
         match album {
@@ -266,7 +325,7 @@ impl App {
     }
 
     pub(super) fn on_cover(&mut self, generation: u64, cover: Fetched, cx: &mut Context<Self>) {
-        if generation == self.finder.generation {
+        if self.finder.is_now(generation) {
             let front = match cover {
                 Ok((data, image)) => Front::Some {
                     data: Arc::new(data),
@@ -349,7 +408,7 @@ impl App {
             .max_w_full()
             .h(u(680.0))
             .max_h_full()
-            .child(self.dialog_title(tr(l, "online_title"), p))
+            .child(self.dialog_title(tr(l, "online_title").replace("{}", f.source.name()), p))
             .child(ask)
             .child(
                 h_flex()
@@ -379,13 +438,23 @@ impl App {
         self.veil(panel, cx)
     }
 
+    /// What to say while the answer is on its way.
+    fn asking(&self) -> String {
+        let key = if self.finder.waiting {
+            "net_waiting"
+        } else {
+            "searching"
+        };
+        tr(self.lang(), key).replace("{}", self.finder.source.name())
+    }
+
     fn releases(&self, cx: &mut Context<Self>) -> AnyElement {
         let l = self.lang();
         let p = pal(cx);
         let all = match &self.finder.results {
             Results::Idle => return note(tr(l, "online_hint"), p),
-            Results::Asking => return note(tr(l, "searching"), p),
-            Results::Failed(e) => return trouble(e.text(l), p),
+            Results::Asking => return note(self.asking(), p),
+            Results::Failed(e) => return trouble(e.text(l, self.finder.source), p),
             Results::Some(all) if all.is_empty() => return note(tr(l, "no_results"), p),
             Results::Some(all) => all,
         };
@@ -443,8 +512,8 @@ impl App {
                 let quiet = matches!(f.results, Results::Some(ref r) if !r.is_empty());
                 return note(if quiet { tr(l, "pick_release") } else { "" }, p);
             }
-            Chosen::Asking => return note(tr(l, "searching"), p),
-            Chosen::Failed(e) => return trouble(e.text(l), p),
+            Chosen::Asking => return note(self.asking(), p),
+            Chosen::Failed(e) => return trouble(e.text(l, self.finder.source), p),
             Chosen::Some(a) => a,
         };
         let labels: Vec<String> = album
@@ -595,7 +664,7 @@ impl App {
     }
 }
 
-fn note(s: &'static str, p: Pal) -> AnyElement {
+fn note(s: impl Into<SharedString>, p: Pal) -> AnyElement {
     div()
         .size_full()
         .p(u(20.0))

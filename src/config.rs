@@ -2,6 +2,7 @@
 
 use crate::fsx::write_atomic;
 use crate::i18n::Lang;
+use crate::musicbrainz::Source;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -13,6 +14,8 @@ pub const DEFAULT_READ: &str = "%track%. %title%";
 pub struct Config {
     /// `None` follows the system.
     pub lang: Option<Lang>,
+    /// Who is asked about the albums.
+    pub source: Source,
     /// Writes ID3v2.3 in every MP3, for old players.
     pub id3v23: bool,
     /// The columns to show, by key, in order.
@@ -28,6 +31,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             lang: None,
+            source: Source::default(),
             id3v23: false,
             columns: ["_file", "title", "artist", "album", "track", "year", "_kind", "_length"]
                 .map(String::from)
@@ -90,6 +94,9 @@ mod tests {
     fn old_settings_still_load() {
         let c: Config = serde_json::from_str(r#"{"id3v23":true,"gone":1}"#).unwrap();
         assert!(c.id3v23 && c.show_panel);
+        assert_eq!(c.source, Source::MusicBrainz);
+        let c: Config = serde_json::from_str(r#"{"source":"deezer"}"#).unwrap();
+        assert_eq!(c.source, Source::Deezer);
         let mut m = vec!["a".to_string(), "b".into()];
         remember(&mut m, "b");
         assert_eq!(m, ["b", "a"]);

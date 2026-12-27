@@ -56,7 +56,7 @@ rm -rf "$BOLLINO_HOME"; music
 ffmpeg -v error -y -f lavfi -i testsrc=s=500x500 -frames:v 1 /tmp/front.png
 python3 "$(dirname "$0")/fake_musicbrainz.py" 8765 /tmp/front.png &
 fake=$!
-export BOLLINO_MUSICBRAINZ=http://127.0.0.1:8765 BOLLINO_COVERS=http://127.0.0.1:8765
+export BOLLINO_MUSICBRAINZ=http://127.0.0.1:8765 BOLLINO_COVERS=http://127.0.0.1:8765 BOLLINO_DEEZER=http://127.0.0.1:8765
 start light it_IT.UTF-8
 calm; shot 01-empty
 stop
@@ -100,10 +100,14 @@ click 140 700 3; shot 28-cover-menu; key Escape
 click 600 336; key ctrl+a; sleep 1; calm; shot 29-covers-differ
 key F11; sleep 2; import -window root "$out/29-full-screen.png"; key F11; sleep 1
 H=800; stop
+# From here on the albums come from Deezer.
+echo '{"source":"deezer"}' > "$BOLLINO_HOME/config.json"
 start dark en_US.UTF-8 /tmp/Musica
 click 600 438; xdotool keydown shift; click 600 506; xdotool keyup shift; calm; shot 30-dark
 key alt+1; sleep 0.5; shot 31-dark-rename; key Escape
 key ctrl+m; sleep 4; shot 32-dark-online; key Escape
+# A busy service is asked again: 2 seconds, then 4.
+key ctrl+m; sleep 4; key ctrl+a; typing "occupato"; key Return; sleep 0.8; shot 36-busy; sleep 8; shot 37-busy-over; key Escape
 key ctrl+plus; key ctrl+plus; calm; shot 33-dark-zoom
 key ctrl+plus; key ctrl+plus; key ctrl+plus; calm; shot 34-dark-more
 for _ in 1 2 3 4 5; do key ctrl+plus; done; calm; shot 35-dark-double

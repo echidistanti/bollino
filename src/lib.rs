@@ -1,6 +1,7 @@
-//! What Bollino does without a window: tags, masks, batch operations, undo and MusicBrainz.
+//! What Bollino does without a window: tags, masks, batch operations, undo, MusicBrainz and Deezer.
 
 pub mod config;
+pub mod deezer;
 pub mod field;
 pub mod fsx;
 pub mod history;

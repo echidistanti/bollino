@@ -1,4 +1,4 @@
-"""Answers like MusicBrainz and the Cover Art Archive, for the pictures: the real ones are often busy for shared machines."""
+"""Answers like MusicBrainz, the Cover Art Archive and Deezer, for the pictures: the real ones are often busy for shared machines."""
 import json
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,13 +22,29 @@ FOUND = {"releases": [release(1, "1959", "NL", "Label A", 12), release(2, "1970-
                       release(3, "1995", "DE", "Label C", 12)]}
 
 
+PORT = sys.argv[1]
+ON_DEEZER = {"data": [{"id": 7, "title": "Le quattro stagioni", "record_type": "album", "nb_tracks": len(TRACKS),
+                       "cover_xl": f"http://127.0.0.1:{PORT}/front", "artist": {"name": "I Musici"}}]}
+DEEZER = {"id": 7, "title": "Le quattro stagioni", "release_date": "1970-03-01", "artist": {"name": "I Musici"},
+          "genres": {"data": [{"name": "Classica"}]}}
+SONGS = {"data": [{"title": t, "duration": s, "track_position": n, "disk_number": 1, "artist": {"name": "I Musici"}}
+                  for n, (t, s) in enumerate(TRACKS, 1)]}
+# A search for "occupato" finds the service busy this many times.
+busy = [2]
+
+
 class Answer(BaseHTTPRequestHandler):
     def do_GET(self):
+        if "occupato" in self.path and busy[0]:
+            busy[0] -= 1
+            self.send_error(503)
+            return
         if "/front" in self.path:
             with open(sys.argv[2], "rb") as f:
                 body = f.read()
         else:
-            body = json.dumps(FOUND if "query=" in self.path else ALBUM).encode()
+            answers = [("/search/album", ON_DEEZER), ("/album/7/tracks", SONGS), ("/album/7", DEEZER), ("query=", FOUND)]
+            body = json.dumps(next((a for k, a in answers if k in self.path), ALBUM)).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()

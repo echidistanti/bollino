@@ -295,11 +295,7 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ("k_encoder_software", "Programma di codifica", "Encoder software"),
     ("k_encoded_by", "Codificato da", "Encoded by"),
     // Online
-    (
-        "online_title",
-        "Cerca l'album su MusicBrainz",
-        "Find the album on MusicBrainz",
-    ),
+    ("online_title", "Cerca l'album su {}", "Find the album on {}"),
     ("search", "Cerca", "Search"),
     ("searching", "Ricerca…", "Searching…"),
     ("no_results", "Nessun album trovato", "No album found"),
@@ -316,21 +312,28 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ("tracks", "tracce", "tracks"),
     ("no_track", "Nessuna traccia", "No track"),
     ("cover_missing", "Copertina non disponibile", "No cover available"),
-    (
-        "net_offline",
-        "Nessuna connessione a MusicBrainz",
-        "Cannot reach MusicBrainz",
-    ),
+    ("net_offline", "Nessuna connessione a {}", "Cannot reach {}"),
     (
         "net_busy",
-        "MusicBrainz è occupato: riprova tra poco",
-        "MusicBrainz is busy: try again shortly",
+        "{} è ancora occupato: riprova tra poco, o cambia servizio nelle impostazioni",
+        "{} is still busy: try again shortly, or change service in the settings",
+    ),
+    (
+        "net_waiting",
+        "{} è occupato: riprovo da solo per mezzo minuto…",
+        "{} is busy: trying again for half a minute…",
     ),
     ("net_not_found", "Non trovato", "Not found"),
     ("net_other", "Errore di rete", "Network error"),
     // Settings
     ("settings_title", "Impostazioni", "Settings"),
     ("language", "Lingua", "Language"),
+    ("source", "Cerca gli album su", "Look for albums on"),
+    (
+        "source_help",
+        "MusicBrainz conosce edizioni e ristampe, ma è spesso occupato. Deezer risponde subito e conosce gli album in streaming.",
+        "MusicBrainz knows editions and reissues, but is often busy. Deezer answers at once and knows the albums it streams.",
+    ),
     ("lang_system", "Sistema", "System"),
     (
         "id3v23",

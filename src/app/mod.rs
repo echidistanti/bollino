@@ -82,6 +82,8 @@ enum Msg {
         undo: Peek,
         redo: Peek,
     },
+    /// The service is busy, and will be asked again.
+    Waiting(u64),
     Releases {
         generation: u64,
         found: Result<Vec<Release>, NetError>,
@@ -568,6 +570,7 @@ impl App {
                 self.status = Some(told(l, did, report));
                 self.refresh_panel(window, cx);
             }
+            Msg::Waiting(generation) => self.on_waiting(generation),
             Msg::Releases { generation, found } => self.on_releases(generation, found, window, cx),
             Msg::Album { generation, album } => self.on_album(generation, album),
             Msg::Cover { generation, cover } => self.on_cover(generation, cover, cx),

@@ -36,6 +36,10 @@ jobs:
           sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      - name: The real Deezer
+        if: github.ref_name == 'prova'
+        continue-on-error: true
+        run: cargo test --locked real_deezer -- --ignored --nocapture
 
   # The window as it is, on a virtual screen, to look at.
   look:
@@ -72,7 +76,9 @@ jobs:
           path: shots/
           retention-days: 7
 
+  # A branch called "prova" is a build to try on Linux, and leaves the other systems alone.
   others:
+    if: github.ref_name != 'prova'
     strategy:
       fail-fast: false
       matrix:
@@ -129,6 +135,7 @@ jobs:
           retention-days: 7
 
   windows:
+    if: github.ref_name != 'prova'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -153,6 +160,7 @@ jobs:
 
   # Apple Silicon.
   macos:
+    if: github.ref_name != 'prova'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5

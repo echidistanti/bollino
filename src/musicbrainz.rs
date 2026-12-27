@@ -1,20 +1,49 @@
-//! Finds an album on MusicBrainz, its cover on the Cover Art Archive, and which of its tracks each file is.
+//! Asks a service for an album and its cover, and finds which of its tracks each file is. The answers read here are the
+//! ones of MusicBrainz and the Cover Art Archive; `deezer` reads its own.
 
+use crate::deezer;
 use crate::field::{Field, Values};
 use crate::i18n::{Lang, tr};
 use crate::mask::first_number;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const MUSICBRAINZ: &str = "https://musicbrainz.org";
 const COVERS: &str = "https://coverartarchive.org";
+const DEEZER: &str = "https://api.deezer.com";
+/// How long to wait before asking a busy service again, in seconds: half a minute in all.
+const PATIENCE: [u64; 5] = [2, 4, 6, 8, 10];
 /// MusicBrainz wants to know who asks and where to complain.
 const AGENT: &str = concat!(
     "Bollino/",
     env!("CARGO_PKG_VERSION"),
     " (https://github.com/echidistanti/bollino)"
 );
+
+/// Who is asked about an album.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    #[default]
+    MusicBrainz,
+    Deezer,
+}
+
+impl Source {
+    pub const ALL: [Source; 2] = [Source::MusicBrainz, Source::Deezer];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Source::MusicBrainz => "MusicBrainz",
+            Source::Deezer => "Deezer",
+        }
+    }
+}
+
+/// Called when the service is busy, with the time to let pass. It lets it pass, and says whether to ask again.
+pub type Wait<'a> = &'a dyn Fn(Duration) -> bool;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum NetError {
@@ -26,17 +55,17 @@ pub enum NetError {
 }
 
 impl NetError {
-    pub fn text(&self, l: Lang) -> String {
+    pub fn text(&self, l: Lang, source: Source) -> String {
         match self {
-            NetError::Offline => tr(l, "net_offline").into(),
-            NetError::Busy => tr(l, "net_busy").into(),
+            NetError::Offline => tr(l, "net_offline").replace("{}", source.name()),
+            NetError::Busy => tr(l, "net_busy").replace("{}", source.name()),
             NetError::NotFound => tr(l, "net_not_found").into(),
             NetError::Other(e) => format!("{}: {e}", tr(l, "net_other")),
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Release {
     pub id: String,
     pub title: String,
@@ -46,6 +75,8 @@ pub struct Release {
     pub format: String,
     pub label: String,
     pub tracks: usize,
+    /// The address of the cover, when the service has already told it.
+    pub cover: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -76,6 +107,7 @@ pub struct Client {
     last: Mutex<Option<Instant>>,
     api: String,
     covers: String,
+    deezer: String,
 }
 
 /// A mirror of the service, or the one the tests put up, can stand in for the usual server.
@@ -95,6 +127,7 @@ impl Default for Client {
             last: Mutex::new(None),
             api: format!("{}/ws/2", server("BOLLINO_MUSICBRAINZ", MUSICBRAINZ)),
             covers: format!("{}/release", server("BOLLINO_COVERS", COVERS)),
+            deezer: server("BOLLINO_DEEZER", DEEZER),
         }
     }
 }
@@ -116,47 +149,84 @@ impl Client {
             .map_err(|e| NetError::Other(e.to_string()))
     }
 
-    fn ask(&self, url: &str) -> Result<Value, NetError> {
-        {
-            let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(wait) = last.and_then(|t| Duration::from_millis(1100).checked_sub(t.elapsed())) {
-                std::thread::sleep(wait);
-            }
-            *last = Some(Instant::now());
+    /// MusicBrainz takes one question per second.
+    fn pace(&self) {
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(wait) = last.and_then(|t| Duration::from_millis(1100).checked_sub(t.elapsed())) {
+            std::thread::sleep(wait);
         }
-        let mut answer = self.get(url);
-        // Often busy for a moment: asking again is all it takes.
-        for wait in [2, 4] {
-            if answer == Err(NetError::Busy) {
-                std::thread::sleep(Duration::from_secs(wait));
-                answer = self.get(url);
+        *last = Some(Instant::now());
+    }
+
+    fn ask(&self, source: Source, path: &str, wait: Wait) -> Result<Value, NetError> {
+        let url = match source {
+            Source::MusicBrainz => format!("{}{path}", self.api),
+            Source::Deezer => format!("{}{path}", self.deezer),
+        };
+        patiently(wait, || {
+            if source == Source::MusicBrainz {
+                self.pace();
+            }
+            let v = serde_json::from_slice(&self.get(&url)?).map_err(|e| NetError::Other(e.to_string()))?;
+            match deezer::refusal(&v) {
+                Some(e) if source == Source::Deezer => Err(e),
+                _ => Ok(v),
+            }
+        })
+    }
+
+    pub fn search(&self, source: Source, artist: &str, album: &str, wait: Wait) -> Result<Vec<Release>, NetError> {
+        if source == Source::MusicBrainz {
+            let search = encode(&query(artist, album));
+            let path = format!("/release/?fmt=json&limit=25&query={search}");
+            return Ok(releases(&self.ask(source, &path, wait)?));
+        }
+        for path in deezer::questions(artist, album) {
+            let found = deezer::releases(&self.ask(source, &path, wait)?);
+            if !found.is_empty() {
+                return Ok(found);
             }
         }
-        serde_json::from_slice(&answer?).map_err(|e| NetError::Other(e.to_string()))
+        Ok(Vec::new())
     }
 
-    pub fn search(&self, artist: &str, album: &str) -> Result<Vec<Release>, NetError> {
-        let search = encode(&query(artist, album));
-        let url = format!("{}/release/?fmt=json&limit=25&query={search}", self.api);
-        Ok(releases(&self.ask(&url)?))
+    pub fn album(&self, source: Source, id: &str, wait: Wait) -> Result<Album, NetError> {
+        if source == Source::MusicBrainz {
+            let path = format!("/release/{id}?fmt=json&inc=recordings+artist-credits+release-groups+genres");
+            return Ok(album(&self.ask(source, &path, wait)?));
+        }
+        let about = self.ask(source, &format!("/album/{id}"), wait)?;
+        let songs = self.ask(source, &format!("/album/{id}/tracks?limit=500"), wait)?;
+        Ok(deezer::album(&about, &songs))
     }
 
-    pub fn album(&self, id: &str) -> Result<Album, NetError> {
-        let url = format!(
-            "{}/release/{id}?fmt=json&inc=recordings+artist-credits+release-groups+genres",
-            self.api
-        );
-        Ok(album(&self.ask(&url)?))
-    }
-
-    /// The front cover, 1200 pixels wide when there is one that big.
-    pub fn cover(&self, id: &str) -> Result<Vec<u8>, NetError> {
+    /// The front cover, about 1000 pixels wide when there is one that big.
+    pub fn cover(&self, r: &Release) -> Result<Vec<u8>, NetError> {
+        if let Some(url) = &r.cover {
+            return if deezer::has_cover(url) {
+                self.get(url)
+            } else {
+                Err(NetError::NotFound)
+            };
+        }
+        let id = &r.id;
         self.get(&format!("{}/{id}/front-1200", self.covers))
             .or_else(|e| match e {
                 NetError::NotFound => self.get(&format!("{}/{id}/front", self.covers)),
                 e => Err(e),
             })
     }
+}
+
+/// Asks again while the service is busy, until it answers, the patience is over or nobody waits for the answer.
+fn patiently<T>(wait: Wait, ask: impl Fn() -> Result<T, NetError>) -> Result<T, NetError> {
+    for seconds in PATIENCE {
+        match ask() {
+            Err(NetError::Busy) if wait(Duration::from_secs(seconds)) => {}
+            answer => return answer,
+        }
+    }
+    ask()
 }
 
 fn query(artist: &str, album: &str) -> String {
@@ -183,7 +253,7 @@ fn escape(s: &str) -> String {
     out
 }
 
-fn encode(s: &str) -> String {
+pub(crate) fn encode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
@@ -195,7 +265,7 @@ fn encode(s: &str) -> String {
     out
 }
 
-fn text(v: &Value) -> String {
+pub(crate) fn text(v: &Value) -> String {
     v.as_str().unwrap_or("").to_string()
 }
 
@@ -207,7 +277,7 @@ fn credit(v: &Value) -> String {
         .collect()
 }
 
-fn list(v: &Value) -> &[Value] {
+pub(crate) fn list(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
@@ -231,6 +301,7 @@ fn releases(v: &Value) -> Vec<Release> {
                 format: formats.join(" + "),
                 label: text(&r["label-info"][0]["label"]["name"]),
                 tracks: r["track-count"].as_u64().unwrap_or(0) as usize,
+                cover: None,
             }
         })
         .filter(|r| !r.id.is_empty())
@@ -388,6 +459,67 @@ mod tests {
         );
         assert_eq!(query("", "Low"), "release:(Low)");
         assert_eq!(encode("a:(è)"), "a%3A%28%C3%A8%29");
+    }
+
+    #[test]
+    fn asks_again_while_it_is_busy() {
+        use std::cell::Cell;
+        let asked = Cell::new(0);
+        let busy_until = |n: usize| {
+            asked.set(0);
+            let asked = &asked;
+            move || {
+                asked.set(asked.get() + 1);
+                if asked.get() < n {
+                    Err(NetError::Busy)
+                } else {
+                    Ok(asked.get())
+                }
+            }
+        };
+        let waited = Cell::new(0);
+        let wait = |d: Duration| {
+            waited.set(waited.get() + d.as_secs());
+            true
+        };
+        assert_eq!(patiently(&wait, busy_until(4)), Ok(4));
+        waited.set(0);
+        assert_eq!(patiently(&wait, busy_until(100)), Err(NetError::Busy));
+        assert_eq!((asked.get(), waited.get()), (6, 30));
+        // Nobody waits any more: it stops at once.
+        assert_eq!(patiently(&|_| false, busy_until(100)), Err(NetError::Busy));
+        assert_eq!(asked.get(), 1);
+        // Other troubles do not go away by asking again.
+        assert_eq!(
+            patiently::<()>(&wait, || Err(NetError::Offline)),
+            Err(NetError::Offline)
+        );
+    }
+
+    /// The real one, by hand: `cargo test real_deezer -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs the network"]
+    fn real_deezer() {
+        let client = Client::default();
+        let found = client
+            .search(Source::Deezer, "Ligabue", "Radiofreccia", &|_| true)
+            .unwrap();
+        for r in &found {
+            println!("{r:?}");
+        }
+        let a = client.album(Source::Deezer, &found[0].id, &|_| true).unwrap();
+        println!(
+            "{} / {} / {} / {} / {} discs",
+            a.title, a.artist, a.date, a.genre, a.discs
+        );
+        for t in &a.tracks {
+            println!(
+                "{}.{:02}/{} {} - {} {:?}",
+                t.disc, t.number, t.total, t.artist, t.title, t.length
+            );
+        }
+        println!("cover: {} bytes", client.cover(&found[0]).unwrap().len());
+        assert!(!a.tracks.is_empty());
     }
 
     #[test]
