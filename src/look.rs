@@ -582,7 +582,8 @@ pub fn clipboard_picture(cx: &App) -> Option<Vec<u8>> {
 }
 
 /// How wide a line of text comes out, at this size and the zoom of now.
-pub fn width_of(text: &'static str, size: f32, window: &Window, cx: &App) -> f32 {
+pub fn width_of(text: impl Into<SharedString>, size: f32, window: &Window, cx: &App) -> f32 {
+    let text: SharedString = text.into();
     let run = TextRun {
         len: text.len(),
         font: font(cx.theme().font_family.clone()),
@@ -592,7 +593,7 @@ pub fn width_of(text: &'static str, size: f32, window: &Window, cx: &App) -> f32
         strikethrough: None,
     };
     let size = px(size / REM * f32::from(window.rem_size()));
-    f32::from(window.text_system().shape_line(text.into(), size, &[run], None).width)
+    f32::from(window.text_system().shape_line(text, size, &[run], None).width)
 }
 
 /// The files copied in a file manager. Text on the clipboard is left to the app, which knows how to read paths in it.

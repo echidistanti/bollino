@@ -262,6 +262,23 @@ impl App {
         };
         let app = cx.entity().downgrade();
         let name = self.place.clone().unwrap_or_else(|| tr(l, "no_music").to_string());
+        // In the middle of the window, unless the menus get there.
+        let k = self.zoom;
+        let menus = [
+            "menu_file",
+            "menu_edit",
+            "menu_view",
+            "menu_tag",
+            "menu_convert",
+            "menu_help",
+        ];
+        let menus: f32 = menus
+            .map(|m| look::width_of(tr(l, m), 14.0, window, cx) + 20.0 * k)
+            .iter()
+            .sum();
+        let half = (look::width_of(name.clone(), 13.0, window, cx) * 1.1).min(320.0 * k) / 2.0;
+        let middle = f32::from(window.viewport_size().width) / 2.0 - look::SHADOW / 2.0;
+        let fits = mac || 44.0 * k + menus + half < middle;
         let menu = h_flex()
             .h_full()
             .gap(u(8.0))
@@ -313,14 +330,16 @@ impl App {
                         .relative()
                         .size_full()
                         .justify_between()
-                        .child(
-                            div().absolute().inset_0().flex().items_center().justify_center().child(
-                                text(name, 13.0, p.text)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .max_w(u(320.0))
-                                    .truncate(),
-                            ),
-                        )
+                        .when(fits, |s| {
+                            s.child(
+                                div().absolute().inset_0().flex().items_center().justify_center().child(
+                                    text(name, 13.0, p.text)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .max_w(u(320.0))
+                                        .truncate(),
+                                ),
+                            )
+                        })
                         .child(if mac {
                             div().into_any_element()
                         } else {
@@ -345,7 +364,7 @@ impl App {
             && !window.is_maximized()
             && !window.is_fullscreen();
         let room = f32::from(window.viewport_size().width) - if framed { look::SHADOW } else { 0.0 };
-        let wide = |label| (look::width_of(label, 12.0, window, cx) + 16.0 * k).max(66.0 * k);
+        let wide = |label: &'static str| (look::width_of(label, 12.0, window, cx) + 16.0 * k).max(66.0 * k);
         let needed = |hidden: &[&str], filter: f32| {
             let mut parts: Vec<f32> = tools
                 .iter()

@@ -23,7 +23,7 @@ The window speaks English and Italian, and follows the light or dark look of the
 
 ## What it does
 
-- Edits one file or many at once: the usual fields in a panel, all the others in *Extended tags*, and the cover.
+- Edits one file or many at once: the usual fields in a panel, all the others in *Extended tags*, and the cover, which takes pictures dropped or pasted on it.
 - Renames files from their tags and fills tags from file names, with the masks of Mp3tag: `$num(%track%,2). %title%`.
 - Finds and replaces, changes case, numbers tracks. Every batch operation shows what it would do first.
 - Finds albums on [MusicBrainz](https://musicbrainz.org) and covers on the [Cover Art Archive](https://coverartarchive.org).
