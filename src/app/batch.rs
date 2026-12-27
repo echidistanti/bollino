@@ -15,7 +15,7 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, Entity, FontWeight, Subscription, UniformListScrollHandle, Window, div, px, uniform_list,
+    AnyElement, Context, Div, Entity, FontWeight, Subscription, UniformListScrollHandle, Window, div, uniform_list,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

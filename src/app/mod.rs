@@ -481,9 +481,7 @@ impl App {
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let paths: Vec<PathBuf> = self.list(cx).rows.iter().map(|r| r.song.path.clone()).collect();
         if !paths.is_empty() {
-            let place = self.place.clone();
             self.open(paths, true, window, cx);
-            self.place = place;
         }
     }
 
