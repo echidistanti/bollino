@@ -2,21 +2,22 @@
 
 use super::dialogs::Dialog;
 use super::list::clock;
-use super::panel::image_of;
+use super::panel::shown;
 use super::{App, Job, Msg};
 use crate::look::{self, Kind, Pal, checkbox, labelled, pal, press, text, u};
-use bollino::field::Field;
+use bollino::field::{Field, Values};
 use bollino::i18n::{files, tr};
-use bollino::musicbrainz::{Album, Clue, NetError, Release, pair};
+use bollino::musicbrainz::{Album, Clue, NetError, Release, Track, pair};
 use bollino::tags::{CoverEdit, Edit};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Div, Entity, FontWeight, Image, ObjectFit, Role, Window, div, img, px};
+use gpui_kit::{AnyElement, Context, Div, Entity, FontWeight, ObjectFit, RenderImage, Role, Window, div, img, px};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// The fields a release can give, in the order of the check boxes.
 const GIVEN: [Field; 8] = [
@@ -50,10 +51,34 @@ enum Front {
     Asking,
     Some {
         data: Arc<Vec<u8>>,
-        image: Option<Arc<Image>>,
+        image: Option<Arc<RenderImage>>,
     },
     Missing,
 }
+
+/// What is known of a file when the search opens. The tracks are paired with these, and not with the list, which may
+/// have grown in the meantime.
+struct Known {
+    values: Values,
+    name: String,
+    length: Duration,
+}
+
+/// The track of each of `files`, in their order.
+fn pairs_of(files: &[Known], tracks: &[Track]) -> Vec<Option<usize>> {
+    let clues: Vec<Clue> = files
+        .iter()
+        .map(|k| Clue {
+            values: &k.values,
+            name: &k.name,
+            length: k.length,
+        })
+        .collect();
+    pair(&clues, tracks)
+}
+
+/// A cover from the network, with its preview.
+pub type Fetched = Result<(Vec<u8>, Option<Arc<RenderImage>>), NetError>;
 
 pub struct Finder {
     artist: Entity<InputState>,
@@ -63,6 +88,8 @@ pub struct Finder {
     chosen: Chosen,
     front: Front,
     files: Vec<PathBuf>,
+    /// The same files, one for one.
+    known: Vec<Known>,
     /// The track of each file.
     pairs: Vec<Option<usize>>,
     want: [bool; GIVEN.len()],
@@ -81,6 +108,7 @@ impl Finder {
             chosen: Chosen::None,
             front: Front::None,
             files: Vec::new(),
+            known: Vec::new(),
             pairs: Vec::new(),
             want: [true; GIVEN.len()],
             want_cover: true,
@@ -95,7 +123,7 @@ impl App {
             return;
         }
         self.commit(window, cx);
-        let (files, artist, album) = {
+        let (files, known, artist, album) = {
             let list = self.list(cx);
             let rows = list.targets();
             let first = |f: Field| {
@@ -114,28 +142,36 @@ impl App {
                 let dir = rows.first().and_then(|r| r.song.path.parent()?.file_name());
                 album = dir.map(|d| d.to_string_lossy().replace('_', " ")).unwrap_or_default();
             }
-            let files = rows
-                .iter()
-                .filter(|r| r.song.error.is_none())
-                .map(|r| r.song.path.clone())
-                .collect();
-            (files, artist, album)
+            let good = rows.iter().filter(|r| r.song.error.is_none());
+            let (files, known): (Vec<_>, Vec<_>) = good
+                .map(|r| {
+                    let name = r.song.path.file_stem().unwrap_or_default();
+                    let known = Known {
+                        values: r.song.values.clone(),
+                        name: name.to_string_lossy().into_owned(),
+                        length: r.song.duration,
+                    };
+                    (r.song.path.clone(), known)
+                })
+                .unzip();
+            (files, known, artist, album)
         };
+        self.set_front(Front::None, cx);
         let f = &mut self.finder;
         f.files = files;
+        f.known = known;
         f.pairs = vec![None; f.files.len()];
         f.results = Results::Idle;
         f.picked = None;
         f.chosen = Chosen::None;
-        f.front = Front::None;
         f.generation += 1;
-        let known = !album.is_empty() && !artist.is_empty();
+        let asked = !album.is_empty() && !artist.is_empty();
         f.artist.update(cx, |i, cx| i.set_value(artist, window, cx));
         f.album.update(cx, |i, cx| i.set_value(album, window, cx));
         self.show(Dialog::Online, window, cx);
         let input = self.finder.album.clone();
         input.update(cx, |i, cx| i.focus(window, cx));
-        if known {
+        if asked {
             self.search_online(cx);
         }
     }
@@ -146,12 +182,12 @@ impl App {
         if artist.trim().is_empty() && album.trim().is_empty() {
             return;
         }
+        self.set_front(Front::None, cx);
         let f = &mut self.finder;
         f.generation += 1;
         f.results = Results::Asking;
         f.picked = None;
         f.chosen = Chosen::None;
-        f.front = Front::None;
         let (generation, client, msg) = (f.generation, self.client.clone(), self.msg.clone());
         std::thread::spawn(move || {
             let found = client.search(&artist, &album);
@@ -191,11 +227,11 @@ impl App {
         };
         let Some(r) = all.get(n) else { return };
         let id = r.id.clone();
+        self.set_front(Front::Asking, cx);
         let f = &mut self.finder;
         f.generation += 1;
         f.picked = Some(n);
         f.chosen = Chosen::Asking;
-        f.front = Front::Asking;
         f.pairs.fill(None);
         let (generation, client, msg) = (f.generation, self.client.clone(), self.msg.clone());
         std::thread::spawn({
@@ -206,61 +242,46 @@ impl App {
             }
         });
         std::thread::spawn(move || {
-            let cover = client.cover(&id);
+            let cover = client.cover(&id).map(|data| {
+                let image = shown(&data);
+                (data, image)
+            });
             let _ = msg.send_blocking(Msg::Cover { generation, cover });
         });
         cx.notify();
     }
 
-    pub(super) fn on_album(&mut self, generation: u64, album: Result<Album, NetError>, cx: &mut Context<Self>) {
-        if generation != self.finder.generation {
+    pub(super) fn on_album(&mut self, generation: u64, album: Result<Album, NetError>) {
+        let f = &mut self.finder;
+        if generation != f.generation {
             return;
         }
         match album {
             Ok(a) => {
-                let pairs = {
-                    let list = self.list(cx);
-                    let rows = list.targets();
-                    let names: Vec<String> = rows
-                        .iter()
-                        .map(|r| {
-                            r.song
-                                .path
-                                .file_stem()
-                                .unwrap_or_default()
-                                .to_string_lossy()
-                                .into_owned()
-                        })
-                        .collect();
-                    let clues: Vec<Clue> = rows
-                        .iter()
-                        .zip(&names)
-                        .filter(|(r, _)| r.song.error.is_none())
-                        .map(|(r, name)| Clue {
-                            values: &r.song.values,
-                            name,
-                            length: r.song.duration,
-                        })
-                        .collect();
-                    pair(&clues, &a.tracks)
-                };
-                self.finder.pairs = pairs;
-                self.finder.pairs.resize(self.finder.files.len(), None);
-                self.finder.chosen = Chosen::Some(a);
+                f.pairs = pairs_of(&f.known, &a.tracks);
+                f.chosen = Chosen::Some(a);
             }
-            Err(e) => self.finder.chosen = Chosen::Failed(e),
+            Err(e) => f.chosen = Chosen::Failed(e),
         }
     }
 
-    pub(super) fn on_cover(&mut self, generation: u64, cover: Result<Vec<u8>, NetError>) {
+    pub(super) fn on_cover(&mut self, generation: u64, cover: Fetched, cx: &mut Context<Self>) {
         if generation == self.finder.generation {
-            self.finder.front = match cover {
-                Ok(data) => Front::Some {
-                    image: image_of(data.clone(), ""),
+            let front = match cover {
+                Ok((data, image)) => Front::Some {
                     data: Arc::new(data),
+                    image,
                 },
                 Err(_) => Front::Missing,
             };
+            self.set_front(front, cx);
+        }
+    }
+
+    /// Changes the cover on show, and lets go of the one before.
+    fn set_front(&mut self, new: Front, cx: &mut Context<Self>) {
+        if let Front::Some { image: Some(old), .. } = std::mem::replace(&mut self.finder.front, new) {
+            cx.drop_image(old, None);
         }
     }
 
@@ -596,4 +617,32 @@ fn trouble(s: String, p: Pal) -> AnyElement {
                 .font_weight(FontWeight::SEMIBOLD),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_track_goes_to_the_file_it_was_found_for() {
+        let known = |title: &str, name: &str| {
+            let mut values = Values::default();
+            values.set(Field::Title, title);
+            Known {
+                values,
+                name: name.into(),
+                length: Duration::from_secs(100),
+            }
+        };
+        let track = |n: usize, title: &str| Track {
+            title: title.into(),
+            disc: 1,
+            number: n,
+            length: Some(Duration::from_secs(100)),
+            ..Track::default()
+        };
+        let files = [known("Something else", "x"), known("Largo", "y"), known("Allegro", "z")];
+        let pairs = pairs_of(&files, &[track(1, "Allegro"), track(2, "Largo")]);
+        assert_eq!(pairs, [None, Some(1), Some(0)]);
+    }
 }

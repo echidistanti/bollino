@@ -208,7 +208,8 @@ impl Mask {
         let parts: Vec<String> = text
             .split('/')
             .map(|p| p.split_whitespace().collect::<Vec<_>>().join(" "))
-            .map(|p| shorten(p.trim_end_matches(['.', ' ']), 240).to_string())
+            // "...And Justice for All" would be a hidden folder, and Windows drops the dots at the end.
+            .map(|p| shorten(p.trim_matches(['.', ' ']), 240).to_string())
             .collect();
         let usable = parts.iter().all(|p| !p.is_empty() && !p.chars().all(|c| c == '.'));
         usable.then(|| parts.join("/"))
@@ -269,7 +270,8 @@ fn render(nodes: &[Node], v: &Values, path: &Path) -> (String, bool) {
     let mut missing = false;
     for n in nodes {
         match n {
-            Node::Text(t) => out.push_str(t),
+            // What is typed in the mask has to do as a name as well; there a "/" is a folder.
+            Node::Text(t) => out.push_str(&t.split('/').map(clean).collect::<Vec<_>>().join("/")),
             Node::Field(f) => {
                 let raw = v.get(*f);
                 let value = match f {
@@ -281,11 +283,11 @@ fn render(nodes: &[Node], v: &Values, path: &Path) -> (String, bool) {
                 out.push_str(value.trim());
             }
             Node::FileName => {
-                out.push_str(&path.file_stem().unwrap_or_default().to_string_lossy());
+                out.push_str(&clean(&path.file_stem().unwrap_or_default().to_string_lossy()));
             }
             Node::Folder => {
                 let dir = path.parent().and_then(Path::file_name).unwrap_or_default();
-                out.push_str(&dir.to_string_lossy());
+                out.push_str(&clean(&dir.to_string_lossy()));
             }
             Node::Dummy => {}
             Node::Optional(inner) => {
@@ -394,6 +396,14 @@ mod tests {
         assert_eq!(name("[%genre%. ]%title%").unwrap(), "Estate - Presto");
         assert_eq!(name("../%title%"), None, "a name cannot climb out of the folder");
         assert_eq!(name("%artist%/%genre%/%title%"), None);
+        assert_eq!(name("%artist%: %title%?").unwrap(), "Vivaldi - Estate - Presto");
+        let mut v = song();
+        v.set(Field::Album, "...And Justice for All");
+        let hidden = Mask::parse("%album%/%title%").unwrap();
+        assert_eq!(
+            hidden.render(&v, Path::new("/m/x.mp3")).unwrap(),
+            "And Justice for All/Estate - Presto"
+        );
     }
 
     #[test]

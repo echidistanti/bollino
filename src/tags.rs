@@ -33,6 +33,8 @@ pub const EXTENSIONS: &[&str] = &[
 pub enum Error {
     /// The file is gone.
     Missing,
+    /// So is its folder: a disk that is not there, most of the time.
+    Away,
     ReadOnly,
     /// Not a file the library reads.
     Unreadable(String),
@@ -50,6 +52,7 @@ impl Error {
         let with = |key, detail: &str| format!("{}: {detail}", tr(l, key));
         match self {
             Error::Missing => tr(l, "err_missing").into(),
+            Error::Away => tr(l, "err_away").into(),
             Error::ReadOnly => tr(l, "err_read_only").into(),
             Error::Unreadable(e) => with("err_unreadable", e),
             Error::NoPlace(k) => with("err_no_place", k),
@@ -103,6 +106,8 @@ pub struct Edit {
     pub path: PathBuf,
     pub sets: Vec<(ItemKey, Vec<String>)>,
     pub cover: Option<CoverEdit>,
+    /// Empties every text field Bollino knows, in all the tags of the file, before the rest.
+    pub clear: bool,
 }
 
 impl Edit {
@@ -111,6 +116,7 @@ impl Edit {
             path: path.into(),
             sets: Vec::new(),
             cover: None,
+            clear: false,
         }
     }
 
@@ -122,15 +128,10 @@ impl Edit {
 
 /// Empties every text field Bollino knows, and the cover.
 pub fn blank(path: &Path) -> Edit {
-    let keys: Vec<ItemKey> = extended(path)
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|(k, _)| key_from_name(k))
-        .collect();
     Edit {
-        path: path.to_path_buf(),
-        sets: keys.into_iter().map(|k| (k, Vec::new())).collect(),
         cover: Some(CoverEdit::Remove),
+        clear: true,
+        ..Edit::new(path)
     }
 }
 
@@ -211,15 +212,24 @@ impl Store {
     }
 }
 
+/// Runs a piece of work on one file. If the library trips on it, that is an error of that file: the thread goes on with
+/// the others.
+fn guard<T>(work: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+        .unwrap_or_else(|_| Err(Error::Unreadable("the library stopped on it".into())))
+}
+
 fn open(path: &Path, pictures: bool) -> Result<lofty::file::TaggedFile, Error> {
-    let mut options = ParseOptions::new();
-    let options = options.read_cover_art(pictures);
-    Probe::open(path)
-        .map_err(|e| Error::Unreadable(chain(&e)))?
-        .options(options)
-        .guess_file_type()?
-        .read()
-        .map_err(|e| Error::Unreadable(chain(&e)))
+    guard(|| {
+        let mut options = ParseOptions::new();
+        let options = options.read_cover_art(pictures);
+        Probe::open(path)
+            .map_err(|e| Error::Unreadable(chain(&e)))?
+            .options(options)
+            .guess_file_type()?
+            .read()
+            .map_err(|e| Error::Unreadable(chain(&e)))
+    })
 }
 
 /// Reads one file for the list. It always gives a row, with the error in it when there is one.
@@ -414,7 +424,7 @@ fn rewrite(
     // The tag keeps the version it had: old players read 2.3 only.
     let old = id3v23 || id3_version(&real).is_some_and(|v| v < 4);
     let tmp = temp_beside(&real);
-    let result = (|| {
+    let result = guard(|| {
         fs::copy(&real, &tmp)?;
         for tt in &touched {
             let Some(tag) = file.tag(*tt) else { continue };
@@ -435,7 +445,7 @@ fn rewrite(
         fs::OpenOptions::new().write(true).open(&tmp)?.sync_data()?;
         fs::rename(&tmp, &real)?;
         Ok(true)
-    })();
+    });
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
@@ -490,7 +500,7 @@ pub fn write(edit: &Edit, store: &Store, id3v23: bool) -> Result<Option<Delta>, 
     let wrote = rewrite(&edit.path, id3v23, |file| {
         let primary = file.primary_tag_type();
         let kind = file.file_type();
-        if file.tag(primary).is_none() {
+        if file.tag(primary).is_none() && !edit.clear {
             // A file with only an old ID3v1, say: what it knows goes into the new tag as well.
             let mut tag = file.first_tag().cloned().unwrap_or_else(|| Tag::new(primary));
             tag.re_map(primary);
@@ -519,7 +529,15 @@ pub fn write(edit: &Edit, store: &Store, id3v23: bool) -> Result<Option<Delta>, 
         for tt in types {
             let Some(tag) = file.tag_mut(tt) else { continue };
             let mut changed = false;
-            for (key, new) in &edit.sets {
+            let mut emptied: Vec<ItemKey> = Vec::new();
+            if edit.clear {
+                emptied = tag.items().map(TagItem::key).collect();
+                emptied.sort_by_key(|k| key_name(*k));
+                emptied.dedup();
+                emptied.retain(|k| *k != ItemKey::Popularimeter);
+            }
+            let emptied: Vec<_> = emptied.into_iter().map(|k| (k, Vec::new())).collect();
+            for (key, new) in emptied.iter().chain(&edit.sets) {
                 let before = values(tag, *key);
                 if before == *new {
                     continue;
@@ -783,6 +801,31 @@ mod tests {
         let mut e = Edit::new(d.file("s.mp3"));
         e.cover = Some(CoverEdit::Front(std::sync::Arc::new(b"no picture".to_vec())));
         assert_eq!(write(&e, &d.store, false).unwrap_err(), Error::BadPicture);
+    }
+
+    #[test]
+    fn empties_every_tag_there_is() {
+        let d = desk();
+        let p = d.file("s.mp3");
+        // A comment that only the second tag of the file has.
+        let mut ape = Tag::new(TagType::Ape);
+        ape.insert_text(ItemKey::Comment, "only here".into());
+        ape.save_to_path(&p, WriteOptions::new()).unwrap();
+        write(&Edit::new(&p).field(Field::Title, "One"), &d.store, false).unwrap();
+        let before = read(&p).values;
+        assert_eq!(before.get(Field::Comment), "only here");
+        let delta = write(&blank(&p), &d.store, false).unwrap().unwrap();
+        assert_eq!(read(&p).values, Values::default());
+        replay(&p, &delta, false, &d.store, false).unwrap();
+        assert_eq!(read(&p).values, before);
+    }
+
+    #[test]
+    fn a_library_that_trips_is_an_error_of_that_file() {
+        assert!(matches!(
+            guard::<()>(|| panic!("on purpose")),
+            Err(Error::Unreadable(_))
+        ));
     }
 
     #[test]

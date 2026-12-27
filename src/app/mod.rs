@@ -35,6 +35,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 /// Work for the thread that writes. One thread, so things happen in the order they were asked for.
 enum Job {
@@ -55,7 +56,12 @@ enum Did {
 
 enum Msg {
     /// What can be undone and redone from the last time.
-    Ready(Peek, Peek),
+    Ready {
+        undo: Peek,
+        redo: Peek,
+        /// The history of the last time could not be read.
+        lost: bool,
+    },
     Found {
         generation: u64,
         files: usize,
@@ -86,7 +92,7 @@ enum Msg {
     },
     Cover {
         generation: u64,
-        cover: Result<Vec<u8>, NetError>,
+        cover: online::Fetched,
     },
 }
 
@@ -96,6 +102,8 @@ struct Load {
     first_id: u64,
     total: usize,
     read: usize,
+    /// When the list was last put in order: with a lot of files that is not for every handful that comes in.
+    arranged: Option<Instant>,
     stop: Arc<AtomicBool>,
 }
 
@@ -171,7 +179,11 @@ pub struct App {
 /// The thread that writes, until the window lets go of its end.
 fn writer(jobs: mpsc::Receiver<Job>, msg: async_channel::Sender<Msg>) {
     let mut keeper = Keeper::open(&config::home());
-    let _ = msg.send_blocking(Msg::Ready(keeper.peek_undo(), keeper.peek_redo()));
+    let _ = msg.send_blocking(Msg::Ready {
+        undo: keeper.peek_undo(),
+        redo: keeper.peek_redo(),
+        lost: keeper.lost,
+    });
     while let Ok(job) = jobs.recv() {
         let total = match &job {
             Job::Tags(e) => e.len(),
@@ -424,6 +436,7 @@ impl App {
             first_id: self.next_id,
             total: 0,
             read: 0,
+            arranged: None,
             stop: stop.clone(),
         });
         self.with_list(cx, |l| l.loading = true);
@@ -489,7 +502,15 @@ impl App {
     fn on_msg(&mut self, m: Msg, window: &mut Window, cx: &mut Context<Self>) {
         let l = self.lang();
         match m {
-            Msg::Ready(undo, redo) => (self.undo, self.redo) = (undo, redo),
+            Msg::Ready { undo, redo, lost } => {
+                (self.undo, self.redo) = (undo, redo);
+                if lost {
+                    self.status = Some(Status {
+                        bad: true,
+                        ..Status::plain(tr(l, "history_lost"))
+                    });
+                }
+            }
             Msg::Found { generation, files } => {
                 if let Some(load) = self.load.as_mut().filter(|x| x.generation == generation) {
                     load.total = files;
@@ -500,20 +521,29 @@ impl App {
                 if let Some(load) = self.load.as_mut().filter(|x| x.generation == generation) {
                     load.read += lot.len();
                     let first = load.first_id;
+                    let arrange = load.arranged.is_none_or(|t| t.elapsed() > Duration::from_millis(250));
+                    if arrange {
+                        load.arranged = Some(Instant::now());
+                    }
                     let rows = lot.into_iter().map(|(i, song)| Row {
                         id: first + i as u64,
                         song,
                     });
                     self.with_list(cx, |l| {
                         l.add(rows);
-                        l.arrange();
+                        if arrange {
+                            l.arrange();
+                        }
                     });
                 }
             }
             Msg::AllRead { generation } => {
                 if self.load.as_ref().is_some_and(|x| x.generation == generation) {
                     let load = self.load.take();
-                    self.with_list(cx, |l| l.loading = false);
+                    self.with_list(cx, |l| {
+                        l.loading = false;
+                        l.arrange();
+                    });
                     if load.is_some_and(|x| x.total == 0) {
                         self.status = Some(Status {
                             bad: true,
@@ -551,8 +581,8 @@ impl App {
                 self.refresh_panel(window, cx);
             }
             Msg::Releases { generation, found } => self.on_releases(generation, found, window, cx),
-            Msg::Album { generation, album } => self.on_album(generation, album, cx),
-            Msg::Cover { generation, cover } => self.on_cover(generation, cover),
+            Msg::Album { generation, album } => self.on_album(generation, album),
+            Msg::Cover { generation, cover } => self.on_cover(generation, cover, cx),
         }
         cx.notify();
     }
@@ -562,6 +592,11 @@ impl App {
     fn send(&mut self, job: Job) {
         if self.job.as_ref().is_some_and(|j| j.send(job).is_ok()) {
             self.jobs += 1;
+        } else {
+            self.status = Some(Status {
+                bad: true,
+                ..Status::plain(tr(self.lang(), "writer_gone"))
+            });
         }
     }
 
@@ -697,9 +732,12 @@ fn told(l: Lang, did: Did, report: Report) -> Status {
                 .join(" · ");
         }
     }
+    if report.forgotten {
+        text = format!("{text} · {}", tr(l, "err_history"));
+    }
     Status {
         text,
-        bad: !report.errors.is_empty(),
+        bad: report.forgotten || !report.errors.is_empty(),
         undo: n > 0 && did != Did::Undo,
         errors: report.errors,
     }

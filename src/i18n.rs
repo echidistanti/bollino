@@ -165,6 +165,7 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ("cover", "Copertina", "Cover"),
     ("cover_none", "Nessuna copertina", "No cover"),
     ("cover_hint", "Trascina qui un'immagine", "Drop a picture here"),
+    ("cover_unseen", "Anteprima non disponibile", "No preview available"),
     ("covers_differ", "Copertine diverse", "Different covers"),
     ("cover_use", "Usa come copertina", "Use as cover"),
     (
@@ -217,7 +218,6 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ("case_title", "Maiuscole e minuscole", "Change case"),
     ("number_title", "Numera le tracce", "Number tracks"),
     ("mask", "Maschera", "Mask"),
-    ("insert", "Inserisci", "Insert"),
     ("recent", "Recenti", "Recent"),
     (
         "rename_help",
@@ -248,7 +248,6 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ("case_sentence", "Solo la prima", "First only"),
     ("case_upper", "TUTTE", "ALL CAPS"),
     ("case_lower", "nessuna", "lower case"),
-    ("fields", "Campi", "Fields"),
     ("start_at", "Parti da", "Start at"),
     (
         "with_total",
@@ -315,8 +314,6 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("tracks", "tracce", "tracks"),
     ("no_track", "Nessuna traccia", "No track"),
-    ("file", "File", "File"),
-    ("write_fields", "Scrivi", "Write"),
     ("cover_missing", "Copertina non disponibile", "No cover available"),
     (
         "net_offline",
@@ -348,6 +345,26 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ("errors_title", "Cosa non è riuscito", "What went wrong"),
     // Errors
     ("err_missing", "Il file non c'è più", "The file is gone"),
+    (
+        "err_away",
+        "La cartella non si trova: se è su un altro disco, ricollegalo e riprova",
+        "Its folder is not there: if it is on another disk, connect it and try again",
+    ),
+    (
+        "err_history",
+        "queste modifiche non si potranno annullare dopo la chiusura",
+        "these changes cannot be undone after closing",
+    ),
+    (
+        "history_lost",
+        "Lo storico per annullare era illeggibile: l'ho messo da parte e riparto da zero",
+        "The undo history could not be read: it was put aside and a new one starts",
+    ),
+    (
+        "writer_gone",
+        "La scrittura si è fermata: chiudi e riapri Bollino",
+        "Writing has stopped: close Bollino and open it again",
+    ),
     (
         "err_read_only",
         "Il file o la cartella sono in sola lettura",

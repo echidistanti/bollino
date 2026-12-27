@@ -41,7 +41,7 @@ fn name_of(p: &Path) -> String {
     p.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
-/// Tag to file name.
+/// Tag to file name. Whether a name is free takes a look at the disk, which can be slow: that is for [`taken`].
 pub fn rename(items: &[Item], mask: &Mask) -> Vec<Row> {
     let mut taken: HashSet<String> = HashSet::new();
     items
@@ -70,14 +70,22 @@ pub fn rename(items: &[Item], mask: &Mask) -> Vec<Row> {
                 Status::Unchanged
             } else if !first {
                 Status::Duplicate
-            } else if to.exists() && !is_case_rename(i.path, &to) {
-                Status::Exists
             } else {
                 Status::Ready
             };
             row.target = Some(to);
             row
         })
+        .collect()
+}
+
+/// Which of these moves would find something in their place. Gives up when `go_on` says no.
+pub fn taken(moves: &[(usize, PathBuf, PathBuf)], go_on: impl Fn() -> bool) -> Vec<usize> {
+    moves
+        .iter()
+        .take_while(|_| go_on())
+        .filter(|(_, from, to)| to.exists() && !is_case_rename(from, to))
+        .map(|(n, _, _)| *n)
         .collect()
 }
 
@@ -275,7 +283,14 @@ mod tests {
         let s = songs(d.path());
         let rows = rename(&items(&s), &Mask::parse("%title%").unwrap());
         let got: Vec<_> = rows.iter().map(|r| r.status).collect();
-        assert_eq!(got, [Status::Exists, Status::Ready, Status::Duplicate]);
+        assert_eq!(got, [Status::Ready, Status::Ready, Status::Duplicate]);
+        let moves: Vec<_> = rows[..2]
+            .iter()
+            .enumerate()
+            .map(|(n, r)| (n, r.path.clone(), r.target.clone().unwrap()))
+            .collect();
+        assert_eq!(taken(&moves, || true), [0]);
+        assert_eq!(taken(&moves, || false), []);
         assert_eq!(rows[1].target.as_deref(), Some(&*d.path().join("Largo.mp3")));
         let rows = rename(&items(&s), &Mask::parse("%genre%").unwrap());
         assert!(rows.iter().all(|r| r.status == Status::NoName));

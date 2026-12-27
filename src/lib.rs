@@ -7,6 +7,7 @@ pub mod history;
 pub mod i18n;
 pub mod mask;
 pub mod musicbrainz;
+pub mod picture;
 pub mod plan;
 pub mod scan;
 pub mod tags;

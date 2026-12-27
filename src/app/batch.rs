@@ -17,6 +17,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, Div, Entity, FontWeight, Subscription, UniformListScrollHandle, Window, div, px, uniform_list,
 };
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Op {
@@ -43,6 +46,8 @@ pub struct Batch {
     per_folder: bool,
     zero: bool,
     rows: Vec<Row>,
+    /// Tells the answer about the names of now from a late one.
+    turn: Arc<AtomicU64>,
     /// Why there is no preview.
     error: Option<String>,
     scroll: UniformListScrollHandle,
@@ -105,6 +110,7 @@ impl Batch {
             per_folder: true,
             zero: false,
             rows: Vec::new(),
+            turn: Arc::default(),
             error: None,
             scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
@@ -228,7 +234,40 @@ impl App {
                 self.batch.error = Some(e);
             }
         }
+        let turn = self.batch.turn.fetch_add(1, Ordering::Relaxed) + 1;
+        if op == Op::Rename {
+            self.look_for_taken(turn, cx);
+        }
         cx.notify();
+    }
+
+    /// Marks the names that are taken, once one has stopped typing. The rename itself never goes over a file anyway.
+    fn look_for_taken(&self, turn: u64, cx: &mut Context<Self>) {
+        let ready = self.batch.rows.iter().enumerate();
+        let moves: Vec<_> = ready
+            .filter(|(_, r)| r.status == Status::Ready)
+            .filter_map(|(n, r)| Some((n, r.path.clone(), r.target.clone()?)))
+            .collect();
+        let latest = self.batch.turn.clone();
+        let background = cx.background_executor().clone();
+        cx.spawn(async move |app, cx| {
+            background.timer(Duration::from_millis(120)).await;
+            let taken = background
+                .spawn(async move { plan::taken(&moves, || latest.load(Ordering::Relaxed) == turn) })
+                .await;
+            app.update(cx, |app, cx| {
+                if app.batch.turn.load(Ordering::Relaxed) == turn {
+                    for n in taken {
+                        if let Some(r) = app.batch.rows.get_mut(n) {
+                            r.status = Status::Exists;
+                        }
+                    }
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(super) fn apply_batch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -236,6 +275,7 @@ impl App {
         if self.batch.ready() == 0 {
             return;
         }
+        self.batch.turn.fetch_add(1, Ordering::Relaxed);
         let rows = std::mem::take(&mut self.batch.rows);
         let ready = rows.into_iter().filter(|r| r.status == Status::Ready);
         if op == Op::Rename {

@@ -20,11 +20,9 @@ macro_rules! icons {
 }
 
 icons!(
-    "add",
     "case",
     "chevron-down",
     "chevron-right",
-    "clear-tags",
     "close",
     "columns",
     "cover",

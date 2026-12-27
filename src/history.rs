@@ -1,13 +1,16 @@
 //! Writes the changes, remembers them and takes them back. The memory outlives the program.
 
-use crate::fsx::{is_case_rename, write_atomic};
+use crate::fsx::{is_case_rename, temp_beside, write_atomic};
 use crate::tags::{Delta, Edit, Error, Store, replay, write};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::fs;
+use std::fs::{self, File, TryLockError};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const MAX_STEPS: usize = 100;
+/// How many times an undo may find the disk of its files away before it is given up.
+const PATIENCE: u8 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
@@ -33,6 +36,19 @@ enum Change {
 struct Step {
     kind: Kind,
     changes: Vec<Change>,
+    /// How many times its files were away.
+    #[serde(default)]
+    missed: u8,
+}
+
+impl Step {
+    fn new(kind: Kind, changes: Vec<Change>) -> Self {
+        Self {
+            kind,
+            changes,
+            missed: 0,
+        }
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -48,6 +64,8 @@ pub struct Report {
     /// The files that changed: the path each had and the one it has now.
     pub changed: Vec<(PathBuf, PathBuf)>,
     pub errors: Vec<(PathBuf, Error)>,
+    /// The history could not be written: what was done stays, but the next run will not know how to undo it.
+    pub forgotten: bool,
 }
 
 /// The next step to undo or redo: what it is and how many files it touches.
@@ -56,23 +74,128 @@ pub type Peek = Option<(Kind, usize)>;
 pub struct Keeper {
     log: Log,
     store: Store,
-    file: PathBuf,
+    /// Where all of this is kept.
+    dir: PathBuf,
+    /// Another Bollino is open and has the usual folder: this one has a folder of its own, which goes away with it.
+    guest: bool,
+    /// Held as long as the folder is in use.
+    lock: Option<File>,
+    /// What a job on many files has done so far, one change per line, in case it never gets to its end.
+    journal: Option<File>,
+    noted: usize,
+    /// The history was there but could not be read.
+    pub lost: bool,
     pub id3v23: bool,
+}
+
+/// Takes a folder for this run. `None` when another run has it.
+fn hold(dir: &Path) -> Option<File> {
+    let options = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("lock"));
+    let file = options.ok()?;
+    match file.try_lock() {
+        Err(TryLockError::WouldBlock) => None,
+        // Where there are no locks one has to trust that there is one run only.
+        Ok(()) | Err(TryLockError::Error(_)) => Some(file),
+    }
+}
+
+/// Puts a history that cannot be read aside, with its pictures, instead of writing over it.
+fn put_aside(dir: &Path) {
+    let _ = fs::rename(dir.join("history.json"), dir.join("history.bad.json"));
+    let _ = fs::remove_dir_all(dir.join("pictures.bad"));
+    let _ = fs::rename(dir.join("pictures"), dir.join("pictures.bad"));
 }
 
 impl Keeper {
     pub fn open(home: &Path) -> Keeper {
-        let file = home.join("history.json");
-        let mut log: Log = fs::read(&file)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let _ = fs::create_dir_all(home);
+        let (dir, lock) = match hold(home) {
+            Some(lock) => {
+                // Folders left by second runs that did not end well.
+                for e in fs::read_dir(home).into_iter().flatten().flatten() {
+                    if e.file_name().to_string_lossy().starts_with(".bollino-") && e.path().is_dir() {
+                        let free = hold(&e.path()).is_some();
+                        if free {
+                            let _ = fs::remove_dir_all(e.path());
+                        }
+                    }
+                }
+                (home.to_path_buf(), Some(lock))
+            }
+            None => {
+                let own = temp_beside(&home.join("run"));
+                let _ = fs::create_dir_all(&own);
+                let lock = hold(&own);
+                (own, lock)
+            }
+        };
+        let (mut log, lost) = match fs::read(dir.join("history.json")) {
+            Ok(b) => match serde_json::from_slice::<Log>(&b) {
+                Ok(log) => (log, false),
+                Err(_) => {
+                    put_aside(&dir);
+                    (Log::default(), true)
+                }
+            },
+            Err(e) => (Log::default(), e.kind() != std::io::ErrorKind::NotFound),
+        };
         log.done = log.done.min(log.steps.len());
-        Keeper {
+        let mut keeper = Keeper {
             log,
-            store: Store(home.join("pictures")),
-            file,
+            store: Store(dir.join("pictures")),
+            guest: dir != home,
+            dir,
+            lock,
+            journal: None,
+            noted: 0,
+            lost,
             id3v23: false,
+        };
+        keeper.recover();
+        keeper
+    }
+
+    fn journal_path(&self) -> PathBuf {
+        self.dir.join("unfinished.jsonl")
+    }
+
+    /// A job that was cut short becomes a step that can be undone.
+    fn recover(&mut self) {
+        let Ok(text) = fs::read_to_string(self.journal_path()) else {
+            return;
+        };
+        // The last line may be half written.
+        let changes: Vec<Change> = text.lines().map_while(|l| serde_json::from_str(l).ok()).collect();
+        let known = self.log.steps.last().is_some_and(|s| s.changes == changes);
+        let kind = match changes.first() {
+            Some(Change::Name { .. }) => Kind::Names,
+            _ => Kind::Tags,
+        };
+        if known {
+            let _ = fs::remove_file(self.journal_path());
+        } else {
+            self.push(kind, changes);
+        }
+    }
+
+    /// Takes note of a change as soon as it is made.
+    fn note(&mut self, c: &Change) {
+        if self.journal.is_none() {
+            self.journal = File::create(self.journal_path()).ok();
+            self.noted = 0;
+        }
+        if let (Some(f), Ok(mut line)) = (&mut self.journal, serde_json::to_vec(c)) {
+            line.push(b'\n');
+            let _ = f.write_all(&line);
+            self.noted += 1;
+            // Each one is safe from the program ending badly; from the power going, one in twenty is enough.
+            if self.noted.is_multiple_of(20) {
+                let _ = f.sync_data();
+            }
         }
     }
 
@@ -93,17 +216,21 @@ impl Keeper {
             match write(e, &self.store, self.id3v23) {
                 Ok(Some(delta)) => {
                     report.changed.push((e.path.clone(), e.path.clone()));
-                    changes.push(Change::Tags {
+                    let change = Change::Tags {
                         path: e.path.clone(),
                         delta,
-                    });
+                    };
+                    if edits.len() > 1 {
+                        self.note(&change);
+                    }
+                    changes.push(change);
                 }
                 Ok(None) => {}
                 Err(err) => report.errors.push((e.path.clone(), err)),
             }
             progress(n + 1);
         }
-        self.push(Kind::Tags, changes);
+        report.forgotten = !self.push(Kind::Tags, changes);
         report
     }
 
@@ -114,32 +241,37 @@ impl Keeper {
             match shift(from, to) {
                 Ok(dirs) => {
                     report.changed.push((from.clone(), to.clone()));
-                    changes.push(Change::Name {
+                    let change = Change::Name {
                         from: from.clone(),
                         to: to.clone(),
                         dirs,
-                    });
+                    };
+                    if moves.len() > 1 {
+                        self.note(&change);
+                    }
+                    changes.push(change);
                 }
                 Err(err) => report.errors.push((from.clone(), err)),
             }
             progress(n + 1);
         }
-        self.push(Kind::Names, changes);
+        report.forgotten = !self.push(Kind::Names, changes);
         report
     }
 
-    fn push(&mut self, kind: Kind, changes: Vec<Change>) {
+    /// Says whether it is safe on the disk.
+    fn push(&mut self, kind: Kind, changes: Vec<Change>) -> bool {
         if changes.is_empty() {
-            return;
+            return true;
         }
         self.log.steps.truncate(self.log.done);
-        self.log.steps.push(Step { kind, changes });
+        self.log.steps.push(Step::new(kind, changes));
         let extra = self.log.steps.len().saturating_sub(MAX_STEPS);
         if extra > 0 {
             self.log.steps.drain(..extra);
         }
         self.log.done = self.log.steps.len();
-        self.save();
+        self.save()
     }
 
     pub fn undo(&mut self, progress: &dyn Fn(usize)) -> Report {
@@ -148,26 +280,23 @@ impl Keeper {
         };
         let mut step = self.log.steps[at].clone();
         step.changes.reverse();
-        let (report, mut ok, mut failed) = self.run(step.changes, false, progress);
+        let (mut report, mut ok, mut failed) = self.run(&step, false, progress);
         ok.reverse();
         failed.reverse();
         // What could not go back stays to be tried again, unless the file is gone for good.
         let mut parts = Vec::new();
         if !failed.is_empty() {
             parts.push(Step {
-                kind: step.kind,
-                changes: failed,
+                missed: step.missed.saturating_add(1),
+                ..Step::new(step.kind, failed)
             });
         }
         self.log.done = at + parts.len();
         if !ok.is_empty() {
-            parts.push(Step {
-                kind: step.kind,
-                changes: ok,
-            });
+            parts.push(Step::new(step.kind, ok));
         }
         self.log.steps.splice(at..=at, parts);
-        self.save();
+        report.forgotten = !self.save();
         report
     }
 
@@ -176,30 +305,27 @@ impl Keeper {
         let Some(step) = self.log.steps.get(at).cloned() else {
             return Report::default();
         };
-        let (report, ok, failed) = self.run(step.changes, true, progress);
+        let (mut report, ok, failed) = self.run(&step, true, progress);
         let mut parts = Vec::new();
         if !ok.is_empty() {
-            parts.push(Step {
-                kind: step.kind,
-                changes: ok,
-            });
+            parts.push(Step::new(step.kind, ok));
         }
         self.log.done = at + parts.len();
         if !failed.is_empty() {
             parts.push(Step {
-                kind: step.kind,
-                changes: failed,
+                missed: step.missed.saturating_add(1),
+                ..Step::new(step.kind, failed)
             });
         }
         self.log.steps.splice(at..=at, parts);
-        self.save();
+        report.forgotten = !self.save();
         report
     }
 
     /// The report, the changes that went through and the ones that did not but might later.
-    fn run(&self, changes: Vec<Change>, forward: bool, progress: &dyn Fn(usize)) -> (Report, Vec<Change>, Vec<Change>) {
+    fn run(&self, step: &Step, forward: bool, progress: &dyn Fn(usize)) -> (Report, Vec<Change>, Vec<Change>) {
         let (mut report, mut ok, mut failed) = (Report::default(), Vec::new(), Vec::new());
-        for (n, mut c) in changes.into_iter().enumerate() {
+        for (n, mut c) in step.changes.iter().cloned().enumerate() {
             let (path, now, result) = match &mut c {
                 Change::Tags { path, delta } => {
                     let r = replay(path, delta, forward, &self.store, self.id3v23);
@@ -227,7 +353,10 @@ impl Keeper {
                     ok.push(c);
                 }
                 Err(e) => {
-                    if e != Error::Missing {
+                    // With its folder gone too it may be on a disk that is not connected: that comes back.
+                    let away = e == Error::Missing && path.parent().is_some_and(|d| !d.exists());
+                    let e = if away { Error::Away } else { e };
+                    if e != Error::Missing && (!away || step.missed < PATIENCE) {
                         failed.push(c);
                     }
                     report.errors.push((path, e));
@@ -238,12 +367,18 @@ impl Keeper {
         (report, ok, failed)
     }
 
-    fn save(&self) {
-        if let Ok(json) = serde_json::to_vec(&self.log)
-            && write_atomic(&self.file, &json).is_ok()
-        {
-            self.sweep();
+    /// Says whether it went well. Only then the pictures and the journal can go.
+    fn save(&mut self) -> bool {
+        let Ok(json) = serde_json::to_vec(&self.log) else {
+            return false;
+        };
+        if write_atomic(&self.dir.join("history.json"), &json).is_err() {
+            return false;
         }
+        self.sweep();
+        self.journal = None;
+        let _ = fs::remove_file(self.journal_path());
+        true
     }
 
     /// Throws away the pictures no step needs any more.
@@ -268,6 +403,15 @@ impl Keeper {
             if !used.contains(&*e.file_name().to_string_lossy()) {
                 let _ = fs::remove_file(e.path());
             }
+        }
+    }
+}
+
+impl Drop for Keeper {
+    fn drop(&mut self) {
+        if self.guest {
+            (self.lock, self.journal) = (None, None);
+            let _ = fs::remove_dir_all(&self.dir);
         }
     }
 }
@@ -304,7 +448,7 @@ fn shift(from: &Path, to: &Path) -> Result<Vec<PathBuf>, Error> {
 mod tests {
     use super::*;
     use crate::field::Field;
-    use crate::tags::read;
+    use crate::tags::{CoverEdit, cover, read};
 
     fn quiet(_: usize) {}
 
@@ -328,6 +472,7 @@ mod tests {
         let r = k.rename(&[(a.clone(), to.clone())], &quiet);
         assert_eq!(r.changed, [(a.clone(), to.clone())]);
 
+        drop(k);
         let mut k = Keeper::open(&home);
         assert_eq!(k.peek_undo(), Some((Kind::Names, 1)));
         assert_eq!(k.undo(&quiet).changed, [(to.clone(), a.clone())]);
@@ -373,5 +518,105 @@ mod tests {
         fs::remove_file(&a).unwrap();
         assert_eq!(k.undo(&quiet).errors, [(a, Error::Missing)]);
         assert_eq!(k.peek_undo(), None, "a file that is gone does not block the undo");
+    }
+
+    fn title(p: &Path) -> String {
+        read(p).values.get(Field::Title).to_string()
+    }
+
+    #[test]
+    fn two_at_once_leave_each_other_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().join("home");
+        let (a, b) = (song(d.path(), "a.flac"), song(d.path(), "b.flac"));
+        let png = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/cover.png")).unwrap();
+        let mut with = Edit::new(&a);
+        with.cover = Some(CoverEdit::Front(std::sync::Arc::new(png.clone())));
+        let mut without = Edit::new(&a);
+        without.cover = Some(CoverEdit::Remove);
+
+        let mut first = Keeper::open(&home);
+        let mut second = Keeper::open(&home);
+        first.write_tags(&[with], &quiet);
+        first.write_tags(&[without], &quiet);
+        assert!(cover(&a).is_none());
+        second.write_tags(&[Edit::new(&b).field(Field::Title, "B")], &quiet);
+        first.undo(&quiet);
+        assert_eq!(cover(&a).unwrap().0, png, "the other one did not throw it away");
+        second.undo(&quiet);
+        assert_eq!(title(&b), "");
+        drop(second);
+        let left = fs::read_dir(&home).unwrap().flatten();
+        assert_eq!(
+            left.filter(|e| e.file_name().to_string_lossy().starts_with('.'))
+                .count(),
+            0
+        );
+        drop(first);
+        assert_eq!(Keeper::open(&home).peek_undo(), Some((Kind::Tags, 1)));
+    }
+
+    #[test]
+    fn a_disk_that_comes_back_can_still_be_undone() {
+        let d = tempfile::tempdir().unwrap();
+        let (disk, away) = (d.path().join("disk"), d.path().join("away"));
+        fs::create_dir_all(&disk).unwrap();
+        let a = song(&disk, "a.flac");
+        let mut k = Keeper::open(&d.path().join("home"));
+        k.write_tags(&[Edit::new(&a).field(Field::Title, "New")], &quiet);
+        fs::rename(&disk, &away).unwrap();
+        assert_eq!(k.undo(&quiet).errors, [(a.clone(), Error::Away)]);
+        fs::rename(&away, &disk).unwrap();
+        assert_eq!(k.undo(&quiet).changed.len(), 1);
+        assert_eq!(title(&a), "");
+        // One that never comes back does not block the older steps for good.
+        k.redo(&quiet);
+        fs::remove_dir_all(&disk).unwrap();
+        for _ in 0..=PATIENCE {
+            k.undo(&quiet);
+        }
+        assert_eq!(k.peek_undo(), None);
+    }
+
+    #[test]
+    fn a_job_cut_short_can_be_undone() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().join("home");
+        let files = [
+            song(d.path(), "a.flac"),
+            song(d.path(), "b.flac"),
+            song(d.path(), "c.flac"),
+        ];
+        let edits = files.clone().map(|f| Edit::new(f).field(Field::Title, "New"));
+        let mut k = Keeper::open(&home);
+        // The program ends after two files of three.
+        let cut = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            k.write_tags(&edits, &|n| assert!(n < 2, "the end, on purpose"));
+        }));
+        assert!(cut.is_err());
+        drop(k);
+        assert_eq!(
+            [title(&files[0]), title(&files[1]), title(&files[2])],
+            ["New", "New", ""]
+        );
+        let mut k = Keeper::open(&home);
+        assert_eq!(k.peek_undo(), Some((Kind::Tags, 2)));
+        k.undo(&quiet);
+        assert_eq!([title(&files[0]), title(&files[1])], ["", ""]);
+        drop(k);
+        assert_eq!(Keeper::open(&home).peek_undo(), None, "it is not found twice");
+    }
+
+    #[test]
+    fn a_history_it_cannot_read_is_put_aside() {
+        let d = tempfile::tempdir().unwrap();
+        fs::write(d.path().join("history.json"), "{ not this").unwrap();
+        fs::create_dir(d.path().join("pictures")).unwrap();
+        fs::write(d.path().join("pictures/x"), "x").unwrap();
+        let mut k = Keeper::open(d.path());
+        assert!(k.lost);
+        let a = song(d.path(), "a.flac");
+        k.write_tags(&[Edit::new(&a).field(Field::Title, "1")], &quiet);
+        assert!(d.path().join("history.bad.json").exists() && d.path().join("pictures.bad/x").exists());
     }
 }
