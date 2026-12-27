@@ -615,8 +615,8 @@ pub(super) fn shown(data: &[u8]) -> Option<Arc<RenderImage>> {
     // Twice as wide as the panel at 200%, for the screens with small pixels.
     let mut picture = bollino::picture::preview(data, 1052)?;
     // GPUI wants blue first.
-    for pixel in picture.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
+    for pixel in picture.pixels_mut() {
+        pixel.0.swap(0, 2);
     }
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(picture)])))
 }
