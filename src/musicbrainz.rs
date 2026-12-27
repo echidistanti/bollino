@@ -355,7 +355,8 @@ impl Album {
             (Field::Artist, track.artist.clone()),
             (Field::Album, self.title.clone()),
             (Field::AlbumArtist, self.artist.clone()),
-            (Field::Year, self.date.clone()),
+            // The services often know the day too: the field is for the year.
+            (Field::Year, self.date.chars().take(4).collect()),
             (Field::Track, format!("{}/{}", track.number, track.total)),
             (Field::Disc, format!("{}/{}", track.disc, self.discs)),
             (Field::Genre, self.genre.clone()),
@@ -548,6 +549,11 @@ mod tests {
         assert_eq!(a.tracks[1].length, Some(Duration::from_secs(5)));
         let f = a.fields(&a.tracks[1]);
         assert!(f.contains(&(Field::Disc, "2/2".into())));
+        let dated = Album {
+            date: "1998-10-08".into(),
+            ..a.clone()
+        };
+        assert!(dated.fields(&a.tracks[0]).contains(&(Field::Year, "1998".into())));
         assert!(
             album(&json!({}))
                 .fields(&Track::default())
