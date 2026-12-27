@@ -28,6 +28,7 @@ icons!(
     "close",
     "columns",
     "cover",
+    "cover-load",
     "done",
     "extended",
     "filter",

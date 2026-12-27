@@ -12,10 +12,11 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, Entity, FontWeight, Image, ImageFormat, ObjectFit, PathPromptOptions, SharedString,
-    Subscription, Window, div, img, px,
+    AnyElement, Context, Div, Entity, ExternalPaths, FontWeight, Image, ImageFormat, ObjectFit, PathPromptOptions,
+    SharedString, Subscription, Window, div, img, px,
 };
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::Arc;
 
 pub struct Panel {
@@ -258,17 +259,7 @@ impl App {
                 if let Ok(Ok(Some(paths))) = answer
                     && let Some(p) = paths.first()
                 {
-                    match std::fs::read(p) {
-                        Ok(data) if picture_size(&data).is_some() => {
-                            app.edit_cover(CoverEdit::Front(Arc::new(data)), window, cx);
-                        }
-                        _ => {
-                            app.status = Some(Status {
-                                bad: true,
-                                ..Status::plain(tr(app.lang(), "err_bad_picture"))
-                            });
-                        }
-                    }
+                    app.cover_from(p, window, cx);
                 }
                 cx.notify();
             })
@@ -297,7 +288,10 @@ impl App {
         ];
         let narrow = [Field::Year, Field::Track, Field::Disc];
         let wide: Vec<Div> = wide.into_iter().map(|f| self.panel_field(f, cx)).collect();
-        let narrow: Vec<Div> = narrow.into_iter().map(|f| self.panel_field(f, cx)).collect();
+        let narrow: Vec<Div> = narrow
+            .into_iter()
+            .map(|f| self.panel_field(f, cx).flex_1().min_w_0())
+            .collect();
         v_flex()
             .id("tag-panel")
             .w(u(292.0))
@@ -315,8 +309,7 @@ impl App {
                     .child(text(title, 13.0, p.text).font_weight(FontWeight::SEMIBOLD))
                     .when(n > 0, |s| {
                         s.children(wide)
-                            .child(h_flex().gap(u(8.0)).children(narrow))
-                            .child(div().flex_1().min_h(u(4.0)))
+                            .child(h_flex().flex_shrink_0().gap(u(8.0)).children(narrow))
                             .child(self.cover_box(cx))
                     })
                     .overflow_y_scrollbar(),
@@ -352,67 +345,132 @@ impl App {
             )
         });
         let field = look::field(input, name, p).when_some(clear, |s, c| s.suffix(c));
-        labelled(name, field, p).flex_1().min_w_0()
+        labelled(name, field, p).flex_shrink_0()
     }
 
+    /// The cover as wide as the panel, a place to drop another one, and under it the buttons that do the same.
     fn cover_box(&self, cx: &mut Context<Self>) -> Div {
         let l = self.lang();
         let p = pal(cx);
-        let side = 112.0;
-        let frame = div().size(u(side)).flex_shrink_0().rounded(px(7.0)).overflow_hidden();
+        let round = px(7.0);
         let (view, about, has): (AnyElement, SharedString, bool) = match &self.panel.cover {
+            // All of it, whatever its shape: what is cut off here would be missed in the file.
             Cover::Picture { image, about } => (
-                frame
-                    .child(
-                        img(image.clone())
-                            .size_full()
-                            .object_fit(ObjectFit::Cover)
-                            .rounded(px(7.0)),
-                    )
+                img(image.clone())
+                    .size_full()
+                    .object_fit(ObjectFit::Contain)
+                    .rounded(round)
                     .into_any_element(),
                 about.clone().into(),
                 true,
             ),
-            other => (
-                frame
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .border_1()
-                    .border_color(p.line)
-                    .bg(p.bg)
-                    .child(icon("cover", 36.0, p.edge))
-                    .into_any_element(),
-                if matches!(other, Cover::Reading) {
-                    "".into()
-                } else {
-                    tr(l, "cover_none").into()
-                },
-                false,
-            ),
-        };
-        let set = if has { "cover_replace" } else { "cover_add" };
-        h_flex().items_start().gap(u(12.0)).child(view).child(
-            v_flex()
-                .items_start()
-                .gap(u(6.0))
-                .child(text(tr(l, "cover"), 12.0, p.muted))
-                .child(text(about, 12.0, p.muted))
-                .child(press(
-                    look::button("cover-set", tr(l, set), Kind::Soft, true, p),
+            Cover::Reading => (div().into_any_element(), "".into(), false),
+            Cover::None => (
+                press(
+                    look::control("cover-empty", gpui_kit::Role::Button, tr(l, "cover_add"), true, p)
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(u(8.0))
+                        .rounded(round)
+                        .border_1()
+                        .border_dashed()
+                        .border_color(p.edge)
+                        .hover(move |s| s.bg(p.hover))
+                        .child(icon("cover-load", 48.0, p.muted))
+                        .child(text(tr(l, "cover_hint"), 13.0, p.muted)),
                     true,
                     None,
                     cx.listener(|app, _, window, cx| app.on_cover_set(&CoverSet, window, cx)),
-                ))
-                .when(has, |s| {
-                    s.child(press(
-                        look::button("cover-remove", tr(l, "cover_delete"), Kind::Soft, true, p),
+                ),
+                tr(l, "cover_none").into(),
+                false,
+            ),
+        };
+        let dragged = self.drag_pictures && cx.has_active_drag();
+        let well = div()
+            .id("cover-well")
+            .relative()
+            .w_full()
+            .h(u(263.0))
+            .flex_shrink_0()
+            .child(view)
+            .when(dragged, |s| {
+                s.child(
+                    v_flex()
+                        .id("cover-target")
+                        .absolute()
+                        .inset_0()
+                        .items_center()
+                        .justify_center()
+                        .gap(u(8.0))
+                        .rounded(round)
+                        .border_2()
+                        .border_color(p.accent)
+                        .bg(p.dim.opacity(0.7))
+                        .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(p.dim))
+                        .child(icon("cover-load", 48.0, p.text))
+                        .child(text(tr(l, "cover_use"), 13.0, p.text).font_weight(FontWeight::SEMIBOLD)),
+                )
+            })
+            .can_drop(|dragged, _, _| dragged.downcast_ref().is_some_and(look::pictures))
+            .on_drop(cx.listener(|app, paths: &ExternalPaths, window, cx| {
+                cx.stop_propagation();
+                if let Some(path) = paths.paths().first() {
+                    app.cover_from(path, window, cx);
+                }
+            }));
+        let set = if has { "cover_replace" } else { "cover_add" };
+        v_flex()
+            .flex_shrink_0()
+            .gap(u(8.0))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(text(tr(l, "cover"), 12.0, p.muted))
+                    .child(text(about, 12.0, p.muted)),
+            )
+            .child(well)
+            .child(
+                h_flex()
+                    .gap(u(8.0))
+                    .child(div().flex_1().child(press(
+                        look::button("cover-set", tr(l, set), Kind::Soft, true, p),
                         true,
                         None,
-                        cx.listener(|app, _, window, cx| app.on_cover_remove(&CoverRemove, window, cx)),
-                    ))
-                }),
-        )
+                        cx.listener(|app, _, window, cx| app.on_cover_set(&CoverSet, window, cx)),
+                    )))
+                    .when(has, |s| {
+                        s.child(div().flex_1().child(press(
+                            look::button("cover-remove", tr(l, "cover_delete"), Kind::Soft, true, p),
+                            true,
+                            None,
+                            cx.listener(|app, _, window, cx| app.on_cover_remove(&CoverRemove, window, cx)),
+                        )))
+                    }),
+            )
+    }
+
+    /// Puts the picture in this file on the picked songs.
+    fn cover_from(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.is_some() {
+            return;
+        }
+        let key = match std::fs::read(path) {
+            Ok(data) if picture_size(&data).is_some() => {
+                self.edit_cover(CoverEdit::Front(Arc::new(data)), window, cx);
+                return;
+            }
+            Ok(_) => "cover_kind",
+            Err(_) => "err_unreadable",
+        };
+        self.status = Some(Status {
+            bad: true,
+            ..Status::plain(tr(self.lang(), key))
+        });
+        cx.notify();
     }
 }
 

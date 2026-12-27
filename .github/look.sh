@@ -85,7 +85,11 @@ key ctrl+z; sleep 2; shot 20-rename-undone
 find /tmp/Musica -type f >> "$out/files.txt"
 click 600 285; xdotool keydown shift; click 600 425; xdotool keyup shift; key ctrl+m; sleep 4; calm; shot 21-online
 click 1115 703; sleep 2; calm; shot 22-online-written
-key Escape; stop
+key Escape
+# The panel in a tall window: the fields keep their size and the cover is as wide as they are.
+H=950; xdotool windowsize "$win" $((W + 2 * off)) $((H + 2 * off)); sleep 1; calm; shot 23-tall
+click 600 146; calm; shot 24-tall-no-cover
+H=800; stop
 start dark en_US.UTF-8 /tmp/Musica
 click 600 369; xdotool keydown shift; click 600 425; xdotool keyup shift; calm; shot 30-dark
 key alt+1; sleep 0.5; shot 31-dark-rename; key Escape

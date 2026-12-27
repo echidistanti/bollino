@@ -1,4 +1,5 @@
 """A small window to drag a song and a folder of songs from, offered the way a file manager does (text/uri-list)."""
+import os
 import pathlib
 import gi
 
@@ -13,6 +14,8 @@ for f in (files[0], album / "01 Allegro.mp3", album / "02 Adagio.mp3"):
     f.parent.mkdir(parents=True, exist_ok=True)
     if not f.exists():
         f.write_bytes(song.read_bytes())
+if os.environ.get("DRAG"):
+    files = [pathlib.Path(os.environ["DRAG"])]
 GLib.set_prgname("drag-source")
 w = Gtk.Window(title="Source")
 box = Gtk.EventBox()

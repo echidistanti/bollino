@@ -11,7 +11,8 @@ use gpui_kit::component::table::DataTable;
 use gpui_kit::component::{Sizable as _, Size, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Decorations, Div, FontWeight, MouseButton, Role, SharedString, Window, div, img, px,
+    AnyElement, Context, Decorations, Div, DragMoveEvent, ExternalPaths, FontWeight, MouseButton, Role, SharedString,
+    Window, div, img, px,
 };
 
 const SITE: &str = "https://github.com/echidistanti/bollino";
@@ -141,10 +142,17 @@ impl Render for App {
             .child(div().flex_1().min_h_0().w_full().child(body))
             .child(foot)
             .children(dialog)
-            .child(look::drop_cover(tr(l, "drop"), p));
+            .on_drag_move(cx.listener(|app, e: &DragMoveEvent<ExternalPaths>, _, cx| {
+                let pictures = look::pictures(e.drag(cx));
+                if app.drag_pictures != pictures {
+                    app.drag_pictures = pictures;
+                    cx.notify();
+                }
+            }))
+            .when(!self.drag_pictures, |s| s.child(look::drop_cover(tr(l, "drop"), p)));
         let app = cx.entity().downgrade();
         look::drop_zone(root, move |paths, window, cx| {
-            app.update(cx, |app, cx| app.add(paths, window, cx)).ok();
+            app.update(cx, |app, cx| app.dropped(paths, window, cx)).ok();
         })
     }
 }

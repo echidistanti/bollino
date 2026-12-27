@@ -563,6 +563,16 @@ pub fn drop_cover(label: impl Into<SharedString>, p: Pal) -> Div {
         .child(text(label, 20.0, p.text))
 }
 
+/// Whether all of these are pictures, going by their names.
+pub fn pictures(paths: &ExternalPaths) -> bool {
+    const KINDS: [&str; 9] = ["jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff", "avif"];
+    let picture = |p: &PathBuf| {
+        p.extension()
+            .is_some_and(|e| KINDS.iter().any(|k| e.eq_ignore_ascii_case(k)))
+    };
+    !paths.paths().is_empty() && paths.paths().iter().all(picture)
+}
+
 /// The files copied in a file manager. Text on the clipboard is left to the app, which knows how to read paths in it.
 pub fn clipboard_files(cx: &App) -> Vec<PathBuf> {
     let Some(item) = cx.read_from_clipboard() else {

@@ -148,6 +148,8 @@ pub struct App {
     client: Arc<Client>,
     /// A system dialog to choose files is open.
     choosing: bool,
+    /// What is being dragged over the window is pictures: they go on the cover, not in the list.
+    drag_pictures: bool,
     dark: bool,
     zoom: f32,
     /// Where the keyboard is when it is on no control: the shortcuts start from here.
@@ -304,6 +306,7 @@ impl App {
             msg,
             client: Arc::default(),
             choosing: false,
+            drag_pictures: false,
             dark: look::system_dark(cx),
             zoom: 1.0,
             focus,
@@ -587,6 +590,19 @@ impl App {
         };
         if !paths.is_empty() && self.dialog.is_none() {
             self.open(paths, false, window, cx);
+        }
+    }
+
+    /// Files let go on the window. The cover takes the pictures let go on it before they get here.
+    fn dropped(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drag_pictures {
+            self.status = Some(Status {
+                bad: true,
+                ..Status::plain(tr(self.lang(), "cover_elsewhere"))
+            });
+            cx.notify();
+        } else {
+            self.add(paths, window, cx);
         }
     }
 
