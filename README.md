@@ -22,12 +22,12 @@ Written in Rust. <i>Bollino</i> is Italian for sticker: the one in the middle of
 
 ### Download
 
-| | Bollino 0.4.0 |
+| | Bollino 0.5.0 |
 | --- | --- |
-| **Linux, AppImage** | [Bollino-0.4.0-x86_64.AppImage](https://github.com/echidistanti/bollino/releases/download/v0.4.0/Bollino-0.4.0-x86_64.AppImage) |
-| **Windows, installer** | [Bollino-0.4.0-setup.exe](https://github.com/echidistanti/bollino/releases/download/v0.4.0/Bollino-0.4.0-setup.exe) |
-| **Windows, portable** | [Bollino-0.4.0-windows-x64.7z](https://github.com/echidistanti/bollino/releases/download/v0.4.0/Bollino-0.4.0-windows-x64.7z) |
-| **macOS, Apple Silicon** | [Bollino-0.4.0-macos-arm64.zip](https://github.com/echidistanti/bollino/releases/download/v0.4.0/Bollino-0.4.0-macos-arm64.zip) |
+| **Linux, AppImage** | [Bollino-0.5.0-x86_64.AppImage](https://github.com/echidistanti/bollino/releases/download/v0.5.0/Bollino-0.5.0-x86_64.AppImage) |
+| **Windows, installer** | [Bollino-0.5.0-setup.exe](https://github.com/echidistanti/bollino/releases/download/v0.5.0/Bollino-0.5.0-setup.exe) |
+| **Windows, portable** | [Bollino-0.5.0-windows-x64.7z](https://github.com/echidistanti/bollino/releases/download/v0.5.0/Bollino-0.5.0-windows-x64.7z) |
+| **macOS, Apple Silicon** | [Bollino-0.5.0-macos-arm64.zip](https://github.com/echidistanti/bollino/releases/download/v0.5.0/Bollino-0.5.0-macos-arm64.zip) |
 
 [All releases](https://github.com/echidistanti/bollino/releases) · [What each file does](#install) · [Requirements](#requirements)
 
@@ -85,7 +85,7 @@ Tags are written into a copy beside the file. The copy is read back, and only th
 A file downloaded with `curl` is not marked as coming from the internet, so macOS opens the app without the *Open Anyway* step. Paste this in the Terminal:
 
 ```sh
-v=0.4.0
+v=0.5.0
 curl -fLO "https://github.com/echidistanti/bollino/releases/download/v$v/Bollino-$v-macos-arm64.zip"
 ditto -x -k "Bollino-$v-macos-arm64.zip" /Applications
 ```
