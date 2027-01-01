@@ -15,7 +15,7 @@ fn main() {
     let open: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
     gpui_kit::application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
-        look::apply(look::system_dark(cx), 1.0, cx);
+        look::apply(&bollino::config::Config::load(), 1.0, cx);
         look::use_system_font(cx);
         app::bind_keys(cx);
         // With its window closed the program ends, on a Mac as well.

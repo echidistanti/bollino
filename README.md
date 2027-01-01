@@ -60,7 +60,8 @@ Renaming, finding and replacing, numbering: every batch operation shows the name
 - **Batch work.** Finds and replaces, changes case, numbers tracks. Every batch operation shows what it would do first.
 - **Albums and covers online.** Finds albums and covers on [Deezer](https://www.deezer.com), or on [MusicBrainz](https://musicbrainz.org) and the [Cover Art Archive](https://coverartarchive.org): the settings say which.
 - **Undo.** Undoes everything, names included, even after a restart: the last 100 steps.
-- **English and Italian.** The window follows the light or dark look of the system.
+- **English and Italian.** The window follows the light or dark look of the system, or stays as you choose in the settings.
+- **Your colour.** Seven accents to choose from, in the settings.
 
 ## Supported formats
 

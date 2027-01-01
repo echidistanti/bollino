@@ -12,3 +12,4 @@ pub mod picture;
 pub mod plan;
 pub mod scan;
 pub mod tags;
+pub mod theme;
