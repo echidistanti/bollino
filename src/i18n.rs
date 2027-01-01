@@ -335,6 +335,15 @@ const TEXTS: &[(&str, &str, &str)] = &[
         "Deezer answers at once and knows the albums it streams. MusicBrainz knows editions and reissues, but is often busy.",
     ),
     ("lang_system", "Sistema", "System"),
+    ("mode", "Aspetto", "Appearance"),
+    ("mode_light", "Chiaro", "Light"),
+    ("mode_dark", "Scuro", "Dark"),
+    ("accent", "Colore", "Colour"),
+    (
+        "accents",
+        "Ottanio Blu Viola Magenta Rosso Verde Grafite",
+        "Teal Blue Violet Magenta Red Green Graphite",
+    ),
     (
         "id3v23",
         "Scrivi sempre ID3v2.3 negli MP3",

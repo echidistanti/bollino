@@ -8,6 +8,7 @@ use crate::look::{self, Kind, Pal, checkbox, icon, labelled, pal, press, segment
 use bollino::i18n::{Lang, tr};
 use bollino::musicbrainz::Source;
 use bollino::tags::{Edit, SEPARATOR, extended, key_from_name, known_keys};
+use bollino::theme::Mode;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -258,6 +259,29 @@ impl App {
             },
         );
         let app = cx.entity().downgrade();
+        let mode = segmented(
+            "mode",
+            &[tr(l, "lang_system"), tr(l, "mode_light"), tr(l, "mode_dark")],
+            Mode::ALL.iter().position(|m| *m == self.config.mode).unwrap_or(0),
+            p,
+            move |n, _, cx| {
+                app.update(cx, |app, cx| {
+                    app.config.mode = Mode::ALL[n];
+                    app.dress(cx);
+                })
+                .ok();
+            },
+        );
+        let app = cx.entity().downgrade();
+        let names = tr(l, "accents").split(' ');
+        let accent = look::swatches("accent", names, self.config.accent, p, move |accent, _, cx| {
+            app.update(cx, |app, cx| {
+                app.config.accent = accent;
+                app.dress(cx);
+            })
+            .ok();
+        });
+        let app = cx.entity().downgrade();
         let source = segmented(
             "source",
             &Source::ALL.map(Source::name),
@@ -276,6 +300,8 @@ impl App {
             .px(u(20.0))
             .gap(u(16.0))
             .child(labelled(tr(l, "language"), h_flex().child(choice), p))
+            .child(labelled(tr(l, "mode"), h_flex().child(mode), p))
+            .child(labelled(tr(l, "accent"), accent, p))
             .child(
                 v_flex()
                     .gap(u(5.0))

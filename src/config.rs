@@ -3,6 +3,7 @@
 use crate::fsx::write_atomic;
 use crate::i18n::Lang;
 use crate::musicbrainz::Source;
+use crate::theme::{Accent, Mode};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -14,6 +15,9 @@ pub const DEFAULT_READ: &str = "%track%. %title%";
 pub struct Config {
     /// `None` follows the system.
     pub lang: Option<Lang>,
+    /// Light, dark or as the system, and the accent colour.
+    pub mode: Mode,
+    pub accent: Accent,
     /// Who is asked about the albums.
     pub source: Source,
     /// Writes ID3v2.3 in every MP3, for old players.
@@ -31,6 +35,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             lang: None,
+            mode: Mode::default(),
+            accent: Accent::default(),
             source: Source::default(),
             id3v23: false,
             columns: ["_file", "title", "artist", "album", "track", "year", "_kind", "_length"]
@@ -95,6 +101,7 @@ mod tests {
         let c: Config = serde_json::from_str(r#"{"id3v23":true,"gone":1}"#).unwrap();
         assert!(c.id3v23 && c.show_panel);
         assert_eq!(c.source, Source::Deezer);
+        assert_eq!((c.mode, c.accent), (Mode::System, Accent::Red));
         let c: Config = serde_json::from_str(r#"{"source":"musicbrainz"}"#).unwrap();
         assert_eq!(c.source, Source::MusicBrainz);
         let mut m = vec!["a".to_string(), "b".into()];

@@ -108,9 +108,16 @@ key alt+1; sleep 0.5; shot 31-dark-rename; key Escape
 key ctrl+m; sleep 4; shot 32-dark-online; key Escape
 # A busy service is asked again: 2 seconds, then 4.
 key ctrl+m; sleep 4; key ctrl+a; typing "occupato"; key Return; sleep 0.8; shot 36-busy; sleep 2; shot 36-busy-later; sleep 6; shot 37-busy-over; key Escape
+key ctrl+comma; shot 38-dark-settings; key Escape
 key ctrl+plus; key ctrl+plus; calm; shot 33-dark-zoom
 key ctrl+plus; key ctrl+plus; key ctrl+plus; calm; shot 34-dark-more
 for _ in 1 2 3 4 5; do key ctrl+plus; done; calm; shot 35-dark-double
+stop
+
+# The look chosen in the settings wins over the one of the system.
+echo '{"mode":"light","accent":"green"}' > "$BOLLINO_HOME/config.json"
+start dark it_IT.UTF-8 /tmp/Musica
+click 600 438; key ctrl+comma; shot 39-light-green; key Escape
 stop
 
 # A big library: how long before it is all there, and how much memory it takes.

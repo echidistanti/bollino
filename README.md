@@ -26,7 +26,7 @@ Written in Rust. <i>Bollino</i> is Italian for sticker: the one in the middle of
 | --- | --- |
 | **Linux, AppImage** | [Bollino-0.4.0-x86_64.AppImage](https://github.com/echidistanti/bollino/releases/download/v0.4.0/Bollino-0.4.0-x86_64.AppImage) |
 | **Windows, installer** | [Bollino-0.4.0-setup.exe](https://github.com/echidistanti/bollino/releases/download/v0.4.0/Bollino-0.4.0-setup.exe) |
-| **Windows, portable** | [Bollino-0.4.0-windows-x64.zip](https://github.com/echidistanti/bollino/releases/download/v0.4.0/Bollino-0.4.0-windows-x64.zip) |
+| **Windows, portable** | [Bollino-0.4.0-windows-x64.7z](https://github.com/echidistanti/bollino/releases/download/v0.4.0/Bollino-0.4.0-windows-x64.7z) |
 | **macOS, Apple Silicon** | [Bollino-0.4.0-macos-arm64.zip](https://github.com/echidistanti/bollino/releases/download/v0.4.0/Bollino-0.4.0-macos-arm64.zip) |
 
 [All releases](https://github.com/echidistanti/bollino/releases) · [What each file does](#install) · [Requirements](#requirements)
@@ -60,7 +60,8 @@ Renaming, finding and replacing, numbering: every batch operation shows the name
 - **Batch work.** Finds and replaces, changes case, numbers tracks. Every batch operation shows what it would do first.
 - **Albums and covers online.** Finds albums and covers on [Deezer](https://www.deezer.com), or on [MusicBrainz](https://musicbrainz.org) and the [Cover Art Archive](https://coverartarchive.org): the settings say which.
 - **Undo.** Undoes everything, names included, even after a restart: the last 100 steps.
-- **English and Italian.** The window follows the light or dark look of the system.
+- **English and Italian.** The window follows the light or dark look of the system, or stays as you choose in the settings.
+- **Your colour.** Seven accents to choose from, in the settings.
 
 ## Supported formats
 
@@ -76,7 +77,7 @@ Tags are written into a copy beside the file. The copy is read back, and only th
 | --- | --- | --- |
 | **Linux** | `Bollino-<version>-x86_64.AppImage` | One file: make it executable with `chmod +x` and open it. [Gear Lever](https://github.com/mijorus/gearlever) can add it to the menu and keep it up to date, with the `.zsync` file beside it on the release. |
 | **Windows** | `Bollino-<version>-setup.exe` | Installer, for all users or just for you. |
-| | `Bollino-<version>-windows-x64.zip` | Portable: a single `bollino.exe`. |
+| | `Bollino-<version>-windows-x64.7z` | Portable: a single `bollino.exe`. Windows 11 opens the archive by itself, Windows 10 needs [7-Zip](https://www.7-zip.org). |
 | **macOS** | `Bollino-<version>-macos-arm64.zip` | `Bollino.app` for Apple Silicon (M1 and later). Unzip it and move it to *Applications*. The first start is refused: open *System Settings → Privacy & Security*, scroll to the line about Bollino and press *Open Anyway*, once for each version. |
 
 ### macOS, from the Terminal

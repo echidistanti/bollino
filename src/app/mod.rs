@@ -165,7 +165,6 @@ pub struct App {
     drag_pictures: bool,
     keyboard: Keyboard,
     full_screen: bool,
-    dark: bool,
     zoom: f32,
     /// Where the keyboard is when it is on no control: the shortcuts start from here.
     focus: FocusHandle,
@@ -282,8 +281,7 @@ impl App {
             // A control that goes away with the keyboard on it gives it back to the window, or no shortcut would work.
             cx.on_focus_lost(window, |app, window, cx| app.release_focus(window, cx)),
             cx.observe_window_appearance(window, |app, _, cx| {
-                app.dark = look::system_dark(cx);
-                look::apply(app.dark, app.zoom, cx);
+                look::apply(&app.config, app.zoom, cx);
                 cx.notify();
             }),
             cx.observe_self(|app, cx| app.sync_menus(cx)),
@@ -327,7 +325,6 @@ impl App {
             drag_pictures: false,
             keyboard: Keyboard::Elsewhere,
             full_screen: false,
-            dark: look::system_dark(cx),
             zoom: 1.0,
             focus,
             dialog_focus: cx.focus_handle(),
@@ -676,9 +673,16 @@ impl App {
         }
     }
 
+    /// Puts on the look chosen in the settings, and remembers it.
+    fn dress(&mut self, cx: &mut Context<Self>) {
+        self.config.save();
+        look::apply(&self.config, self.zoom, cx);
+        cx.notify();
+    }
+
     fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
         self.zoom = (zoom.clamp(0.7, 2.0) * 10.0).round() / 10.0;
-        look::apply(self.dark, self.zoom, cx);
+        look::apply(&self.config, self.zoom, cx);
         let zoom = self.zoom;
         self.with_list(cx, |l| {
             l.zoom = zoom;

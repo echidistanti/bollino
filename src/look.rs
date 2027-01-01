@@ -1,7 +1,9 @@
 //! How the window looks: colours for the light and the dark appearance, text, and the controls the component library does
 //! not draw the way this window wants. The greys and the shapes are those of Stiva, Pressa and RenameBot; the red is
-//! Bollino's. Since red is the accent here, trouble is amber and always comes with a sign and a word.
+//! Bollino's, unless the user picks another accent. Since red can be the accent, trouble is amber and always comes with a sign and a word.
 
+use bollino::config::Config;
+use bollino::theme::{Accent, Shades};
 use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
@@ -44,16 +46,24 @@ pub struct Pal {
     /// Behind a selected row.
     pub dim: Hsla,
     pub warn: Hsla,
-    /// The main button, white on red in both appearances.
+    /// The main button, with white on it in both appearances.
     pub fill: Hsla,
     pub fill_hover: Hsla,
 }
 
 impl Global for Pal {}
 
-fn palette(dark: bool) -> Pal {
+fn palette(dark: bool, accent: Accent) -> Pal {
     let c = |hex: u32| -> Hsla { rgb(hex).into() };
-    let (fill, fill_hover) = (c(0xb3262e), c(0xc4343c));
+    let Shades {
+        fill,
+        fill_hover,
+        text,
+        dim,
+    } = accent.shades();
+    let (fill, fill_hover) = (c(fill), c(fill_hover));
+    let side = usize::from(!dark);
+    let (accent, dim) = (c(text[side]), c(dim[side]));
     if dark {
         Pal {
             bg: c(0x1a1c1e),
@@ -69,8 +79,8 @@ fn palette(dark: bool) -> Pal {
             title: c(0x0f1011),
             hover: c(0x34383b),
             pressed: c(0x4c5258),
-            accent: c(0xf2a0a4),
-            dim: c(0x4a2327),
+            accent,
+            dim,
             warn: c(0xe3a63c),
             fill,
             fill_hover,
@@ -90,8 +100,8 @@ fn palette(dark: bool) -> Pal {
             title: c(0xe0e2e4),
             hover: c(0xdcdfe1),
             pressed: c(0xcdd1d4),
-            accent: c(0xa61e27),
-            dim: c(0xf7ddde),
+            accent,
+            dim,
             warn: c(0x855600),
             fill,
             fill_hover,
@@ -104,7 +114,7 @@ pub fn pal(cx: &App) -> Pal {
 }
 
 /// Whether the system is dark. `BOLLINO_APPEARANCE` answers for it, for the screenshots.
-pub fn system_dark(cx: &App) -> bool {
+fn system_dark(cx: &App) -> bool {
     match std::env::var("BOLLINO_APPEARANCE").as_deref() {
         Ok("dark") => true,
         Ok("light") => false,
@@ -120,9 +130,11 @@ pub fn u(pixels: f32) -> Rems {
     rems(pixels / REM)
 }
 
-/// Dresses the library in the colours of the window. Called again when the system changes appearance or the zoom does.
-pub fn apply(dark: bool, zoom: f32, cx: &mut App) {
-    let p = palette(dark);
+/// Dresses the library in the colours of the window. Called again when the system changes
+/// appearance, and when the zoom or the choices of the user do.
+pub fn apply(config: &Config, zoom: f32, cx: &mut App) {
+    let dark = config.mode.dark(system_dark(cx));
+    let p = palette(dark, config.accent);
     cx.set_global(p);
     Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
     Theme::update(cx, |t| {
@@ -537,6 +549,42 @@ pub fn segmented(
         }))
 }
 
+/// The accents to choose from, as a row of dots: each a radio button named by its colour, which shows under the pointer
+/// too. `names` go as `Accent::ALL`.
+pub fn swatches(
+    id: &'static str,
+    names: impl IntoIterator<Item = &'static str>,
+    selected: Accent,
+    p: Pal,
+    on_pick: impl Fn(Accent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let on_pick = Rc::new(on_pick);
+    let dots = Accent::ALL
+        .into_iter()
+        .zip(names)
+        .enumerate()
+        .map(|(n, (accent, name))| {
+            let (on, pick) = (accent == selected, on_pick.clone());
+            let sample: Hsla = rgb(accent.shades().fill_hover).into();
+            let el = control((id, n), Role::RadioButton, name, true, p)
+                .aria_selected(on)
+                .flex_shrink_0()
+                .size(u(28.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .border_2()
+                .border_color(if on { p.text } else { p.text.opacity(0.0) })
+                .when(!on, |s| s.hover(move |s| s.border_color(p.edge)))
+                .child(div().size(u(18.0)).rounded_full().bg(sample));
+            press(el, true, Some(name.into()), move |_, window, cx| {
+                pick(accent, window, cx)
+            })
+        });
+    h_flex().gap(u(4.0)).children(dots)
+}
+
 /// A thin bar that fills as the work goes on.
 pub fn bar(fraction: f32, p: Pal) -> Div {
     div()
@@ -644,5 +692,47 @@ pub fn stroke(window: &mut Window, points: &[Point<Pixels>], width: f32, color: 
     path.add_polygon(points, false);
     if let Ok(path) = path.build() {
         window.paint_path(path, color);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How much lighter one is than the other, as WCAG counts it.
+    fn contrast(a: Hsla, b: Hsla) -> f32 {
+        let light = |c: Hsla| {
+            let c = c.to_rgb();
+            let [r, g, b] = [c.r, c.g, c.b].map(|v| {
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        };
+        let (a, b) = (light(a), light(b));
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn every_accent_can_be_read() {
+        for accent in Accent::ALL {
+            for dark in [true, false] {
+                let p = palette(dark, accent);
+                for (ink, ground) in [
+                    (white(), p.fill),
+                    (white(), p.fill_hover),
+                    (p.accent, p.dim),
+                    (p.accent, p.list),
+                    (p.accent, p.panel),
+                    (p.accent, p.hover),
+                    (p.text, p.dim),
+                ] {
+                    assert!(contrast(ink, ground) >= 4.5, "{accent:?}, dark: {dark}");
+                }
+            }
+        }
     }
 }
