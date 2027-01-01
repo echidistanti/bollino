@@ -197,5 +197,5 @@ jobs:
           merge-multiple: true
       - run: |
           v="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          for f in x86_64.AppImage x86_64.AppImage.zsync windows-x64.zip setup.exe macos-arm64.zip; do test -f "dist/Bollino-$v-$f"; done
+          for f in x86_64.AppImage x86_64.AppImage.zsync windows-x64.7z setup.exe macos-arm64.zip; do test -f "dist/Bollino-$v-$f"; done
           gh release create "v$v" dist/* --target "$GITHUB_SHA" --title "Bollino $v" --notes-file "docs/notes/$v.md"
